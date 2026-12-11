@@ -19,10 +19,10 @@ export const pathFields: PathFieldMeta[] = [
   },
   {
     key: 'larpExe',
-    label: 'VODKA Core (vodka.exe)',
-    shortLabel: 'vodka.exe',
+    label: 'Orbit Core (orbit.exe)',
+    shortLabel: 'orbit.exe',
     ext: 'exe',
-    help: 'Path to vodka.exe',
+    help: 'Path to orbit.exe',
   },
   {
     key: 'dataDir',

@@ -98,7 +98,7 @@ pub(crate) fn run_nvprofile_elevated(_exe: &Path, _root: &Path) -> bool {
 
 /// Warns in the launcher console before Play / Prepare Shaders when foreign
 /// files (such as Victory/ReVictory or LarpCity shader packs) are mixed into
-/// VODKA's `shader-replace/` folder.
+/// Orbit's `shader-replace/` folder.
 fn warn_foreign_shaders(config: &Config, root: &Path, output: &mut Output) {
     let Some(dir) = crate::pcsetup::resolve_shader_replace_dir(config, root) else {
         return;
@@ -119,7 +119,7 @@ fn warn_foreign_shaders(config: &Config, root: &Path, output: &mut Output) {
 }
 
 /// Silently ensures the NVIDIA driver shader-heap profile is registered for
-/// `vodka.exe` before launching Play; prompts UAC once only when exit code 2
+/// `orbit.exe` before launching Play; prompts UAC once only when exit code 2
 /// indicates the profile needs administrator privileges to be created/updated.
 fn ensure_nvprofile(exe: &Path, root: &Path, output: &mut Output) {
     let is_nvidia = crate::hardware::detect()
@@ -284,7 +284,7 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
     let paths = &config.paths;
     ensure!(
         !config::is_launcher_exe(&paths.larp_exe),
-        "VODKA Executable is set to vodka-launcher.exe (the launcher itself). Select vodka.exe in Settings -> Game & Paths."
+        "Orbit Executable is set to orbit-launcher.exe (the launcher itself). Select orbit.exe in Settings -> Game & Paths."
     );
     let mut child = command(&paths.larp_exe);
     child.current_dir(root);
@@ -318,7 +318,7 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
     let shader_replace = if !paths.shader_replace.as_os_str().is_empty() {
         if !paths.shader_replace.is_dir() {
             anyhow::bail!(
-                "The configured shader-replace folder does not exist: {}. Extract the full vodka-win64.zip archive or fix Shader Replacements in Settings -> Advanced.",
+                "The configured shader-replace folder does not exist: {}. Extract the full orbit-win64.zip archive or fix Shader Replacements in Settings -> Advanced.",
                 paths.shader_replace.display()
             );
         }
@@ -330,7 +330,7 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
     };
     let Some(dir) = shader_replace else {
         anyhow::bail!(
-            "Missing 'shader-replace' folder next to vodka.exe ({}). Extract the full vodka-win64.zip archive (including the shader-replace folder) into one folder, not just the .exe files.",
+            "Missing 'shader-replace' folder next to orbit.exe ({}). Extract the full orbit-win64.zip archive (including the shader-replace folder) into one folder, not just the .exe files.",
             root.join("shader-replace").display()
         );
     };
@@ -409,7 +409,7 @@ fn prepare_command(config: &Config, root: &Path, kind: Kind) -> Result<Command> 
         resolve_mfg_unlocker(root, &paths.game_dir, launch, streamline_dir.is_some())?
     {
         child.env("LARP_MFG_UNLOCKER", mfg);
-        // VODKA already configures the unlocker: keep its first-launch menu closed.
+        // Orbit already configures the unlocker: keep its first-launch menu closed.
         let ini = root.join(MFG_UI_INI);
         let text = fs::read_to_string(&ini).unwrap_or_default();
         if let Some(seen) = mfg_menu_marked_seen(&text) {
@@ -568,9 +568,9 @@ struct RunReport {
     exit: ExitStatus,
     unknown_prepare: bool,
     compatibility_mode: bool,
-    /// The first Rust panic VODKA printed (`panicked at <file>:<line>`), if any.
+    /// The first Rust panic Orbit printed (`panicked at <file>:<line>`), if any.
     panic: Option<String>,
-    /// VODKA's own crash report lines (`larp: unhandled exception …` and the
+    /// Orbit's own crash report lines (`larp: unhandled exception …` and the
     /// `title said:` lines after it), when the run ended on a fault.
     fault: Vec<String>,
 }
@@ -614,7 +614,7 @@ impl Runner {
             if let Some(child) = active.child.as_mut()
                 && child.try_wait()?.is_none()
             {
-                child.kill().context("Stopping vodka.exe")?;
+                child.kill().context("Stopping orbit.exe")?;
             }
         }
         Ok(())
@@ -773,7 +773,7 @@ impl Runner {
     fn execute(&self, mut command: Command, output: &mut Output, minimize_window: bool) -> Result<RunReport> {
         let mut active = self.active.lock().unwrap();
         ensure!(!active.cancelled, "Operation canceled");
-        let mut child = command.spawn().context("Starting vodka.exe")?;
+        let mut child = command.spawn().context("Starting orbit.exe")?;
         let stdout = child.stdout.take().unwrap();
         let stderr = child.stderr.take().unwrap();
         active.child = Some(child);
@@ -922,7 +922,7 @@ fn diagnose_exit(kind: Kind, report: &RunReport, root: &Path, data_dir: &Path) -
     diagnose_exit_code(kind, report.exit.code(), &tail)
 }
 
-/// VODKA stopped on an internal error of its own (a Rust panic). Those also
+/// Orbit stopped on an internal error of its own (a Rust panic). Those also
 /// end with 0xC0000409 (a panic on a thread that cannot unwind) or exit code
 /// 101, which must not be reported as a VRAM, pagefile or GPU problem.
 fn diagnose_panic(kind: Kind, code: Option<i32>, panic: &str) -> String {
@@ -932,7 +932,7 @@ fn diagnose_panic(kind: Kind, code: Option<i32>, panic: &str) -> String {
         at.push('…');
     }
     format!(
-        "{} stopped on an internal VODKA error{code}: {at}. Update VODKA to the latest version; if it still happens, report it on GitHub with your logs (Console → Open Logs Folder).",
+        "{} stopped on an internal Orbit error{code}: {at}. Update Orbit to the latest version; if it still happens, report it on GitHub with your logs (Console → Open Logs Folder).",
         kind.label()
     )
 }
@@ -970,7 +970,7 @@ fn diagnose_exit_code(kind: Kind, code: Option<i32>, crash_tail: &str) -> String
             "GPU Driver Reset / Device Removed (0x887A0005): On NVIDIA, run Apply NVIDIA Profile in Settings -> Advanced (sets 2 GB shader heap). On 8 GB GPUs, use Series S and close browsers/overlays.".into()
         }
         0xC000_0409 => {
-            "Out of VRAM / Pagefile or Integrated GPU selected (0xC0000409): Set vodka.exe to High Performance GPU in Windows Graphics Settings, use Series S, and ensure Windows Virtual Memory (pagefile) is System Managed.".into()
+            "Out of VRAM / Pagefile or Integrated GPU selected (0xC0000409): Set orbit.exe to High Performance GPU in Windows Graphics Settings, use Series S, and ensure Windows Virtual Memory (pagefile) is System Managed.".into()
         }
         0x8000_0003 => {
             if lower.contains("+0x3e42541") {
@@ -996,7 +996,7 @@ fn diagnose_exit_code(kind: Kind, code: Option<i32>, crash_tail: &str) -> String
 }
 
 /// An unhandled C++ exception (0xE06D7363): thrown by the game or by a graphics
-/// component (driver, Streamline, frame generation). VODKA's crash line names
+/// component (driver, Streamline, frame generation). Orbit's crash line names
 /// what was thrown; it is shown, with a hint for the causes it points to.
 fn diagnose_cpp_exception(kind: Kind, crash_tail: &str) -> String {
     let lower = crash_tail.to_ascii_lowercase();
@@ -1024,7 +1024,7 @@ fn diagnose_cpp_exception(kind: Kind, crash_tail: &str) -> String {
     let hint = if lower.contains("887a0005") || lower.contains("887a0006") || lower.contains("887a0007") {
         "GPU driver reset: AMD GPUs - update Adrenalin driver, run Apply AMD Profile in Settings -> Advanced, use Series S on 8 GB cards, close browsers/overlays. NVIDIA fallback: run Apply NVIDIA Profile."
     } else if lower.contains("d3d12 xdxr error") || lower.contains("887e0003") {
-        "D3D12 / Agility SDK initialization failed: AMD GPUs (RDNA 4/RX 9070, RDNA 3, RDNA 2) are primary target. 1) Update AMD Adrenalin driver to latest. 2) Open Runtimes -> verify Direct3D 12 Agility SDK. 3) Set vodka.exe to High Performance GPU in Windows Graphics Settings. 4) Disable overlays (RivaTuner, MSI Afterburner, AMD Overlay). 5) Disable Radeon Anti-Lag / Anti-Lag+ if issues persist."
+        "D3D12 / Agility SDK initialization failed: AMD GPUs (RDNA 4/RX 9070, RDNA 3, RDNA 2) are primary target. 1) Update AMD Adrenalin driver to latest. 2) Open Runtimes -> verify Direct3D 12 Agility SDK. 3) Set orbit.exe to High Performance GPU in Windows Graphics Settings. 4) Disable overlays (RivaTuner, MSI Afterburner, AMD Overlay). 5) Disable Radeon Anti-Lag / Anti-Lag+ if issues persist."
     } else if lower.contains("8007000e") || lower.contains("bad_alloc") || lower.contains("out of memory") {
         "Windows ran out of memory: set your pagefile to System Managed and close other heavy apps."
     } else if lower.contains("sl.") || lower.contains("mfgunlocker") || lower.contains("nvngx") {
@@ -1065,7 +1065,7 @@ mod tests {
             Some(101),
             "panicked at crates\\larp-shader\\src\\emit\\bitcode\\opt.rs:4211:27:",
         );
-        assert!(text.contains("internal VODKA error (0x00000065)"));
+        assert!(text.contains("internal Orbit error (0x00000065)"));
         assert!(text.contains("opt.rs:4211"));
         assert!(!text.contains("VRAM"));
     }
@@ -1093,7 +1093,7 @@ mod tests {
         let mut config = Config {
             paths: config::Paths {
                 game_dir: game,
-                larp_exe: root.join("vodka.exe"),
+                larp_exe: root.join("orbit.exe"),
                 data_dir: temp.path().join("data"),
                 cache_dir: temp.path().join("cache"),
                 ..Default::default()
@@ -1216,7 +1216,7 @@ mod tests {
         let mut config = Config {
             paths: config::Paths {
                 game_dir: game,
-                larp_exe: root.join("vodka.exe"),
+                larp_exe: root.join("orbit.exe"),
                 data_dir: temp.path().join("data"),
                 cache_dir: temp.path().join("cache"),
                 ..Default::default()

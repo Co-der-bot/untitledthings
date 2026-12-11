@@ -55,7 +55,7 @@ fn bootstrap(state: State<'_, Launcher>) -> Bootstrap {
     Bootstrap {
         app_version: updater::CURRENT_VERSION.to_owned(),
         config,
-        config_path: state.base.join("launcher-config.json"),
+        config_path: state.base.join("orbit-config.json"),
         default_launch: LaunchOptions::default(),
         definitions: settings::definitions(),
         notice,
@@ -230,7 +230,7 @@ async fn install_update(
                 .map_err(|_| anyhow::anyhow!("Another installation or update is already in progress"))?;
             ensure!(
                 !state.runner.busy(),
-                "Stop VODKA before installing an update"
+                "Stop Orbit before installing an update"
             );
             updater::install_and_restart(&app, &state.base, &larp_exe)
         })())
@@ -247,8 +247,8 @@ const COMMUNITY_LINKS: &[(&str, &str)] = &[
     ("nvidia-driver", "https://www.nvidia.com/en-us/geforce/drivers/"),
 ];
 
-/// The folder `vodka.exe` runs from (its runtimes, the MFG ini), or the
-/// launcher's own folder when vodka.exe is not chosen yet.
+/// The folder `orbit.exe` runs from (its runtimes, the MFG ini), or the
+/// launcher's own folder when orbit.exe is not chosen yet.
 fn runtime_root(state: &Launcher, config: &Config) -> PathBuf {
     process::runtime_dir(&config.paths.larp_exe).unwrap_or_else(|_| state.base.clone())
 }
@@ -535,9 +535,9 @@ fn frontend_event(_event: String, _data: serde_json::Value) -> Reply<()> {
 }
 
 /// The build's identity (`build.rs`), kept in the executable as
-/// `VODKA-BUILD-ID:<id>;` for scripts/build-release.ps1 to check.
+/// `ORBIT-BUILD-ID:<id>;` for scripts/build-release.ps1 to check.
 #[used]
-static BUILD_ID: &str = concat!("VODKA-BUILD-ID:", env!("VODKA_BUILD_ID"), ";");
+static BUILD_ID: &str = concat!("ORBIT-BUILD-ID:", env!("ORBIT_BUILD_ID"), ";");
 
 fn main() {
     std::hint::black_box(BUILD_ID);
@@ -549,11 +549,11 @@ fn main() {
             let portable = std::env::current_exe()
                 .ok()
                 .and_then(|exe| exe.parent().map(Path::to_owned))
-                .filter(|dir| dir.join("launcher-config.json").is_file());
+                .filter(|dir| dir.join("orbit-config.json").is_file());
             let base = if let Some(dir) = portable {
                 dir
             } else if user_data.is_dir() {
-                user_data.join("larp-launcher")
+                user_data.join("orbit")
             } else {
                 app.path().app_config_dir()?
             };

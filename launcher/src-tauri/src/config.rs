@@ -184,8 +184,8 @@ impl Config {
             .filter(|dir| !dir.as_os_str().is_empty())
             .flat_map(|dir| {
                 [
-                    dir.join("vodka.exe"),
-                    dir.join("bin").join("vodka.exe"),
+                    dir.join("orbit.exe"),
+                    dir.join("bin").join("orbit.exe"),
                     dir.join("larp.exe"),
                     dir.join("bin").join("larp.exe"),
                 ]
@@ -222,7 +222,7 @@ impl Config {
     }
 
     pub fn load(base: &Path) -> Result<Self> {
-        let path = base.join("launcher-config.json");
+        let path = base.join("orbit-config.json");
         match fs::read(&path) {
             Ok(bytes) => {
                 let mut config: Self = serde_json::from_slice(&bytes)
@@ -262,7 +262,7 @@ impl Config {
         self.validate()?;
         let mut bytes = serde_json::to_vec_pretty(self)?;
         bytes.push(b'\n');
-        settings::atomic_write(&base.join("launcher-config.json"), &bytes)
+        settings::atomic_write(&base.join("orbit-config.json"), &bytes)
     }
 
     pub fn validate(&self) -> Result<()> {
@@ -377,7 +377,7 @@ pub fn is_launcher_exe(path: &Path) -> bool {
         .file_name()
         .and_then(|n| n.to_str())
         .is_some_and(|n| {
-            n.eq_ignore_ascii_case("vodka-launcher.exe")
+            n.eq_ignore_ascii_case("orbit-launcher.exe")
                 || n.eq_ignore_ascii_case("larp-launcher.exe")
         });
     if by_name {
@@ -403,11 +403,11 @@ pub fn validate_path(key: &str, path: &Path) -> Result<()> {
                     && path
                         .extension()
                         .is_some_and(|ext| ext.eq_ignore_ascii_case("exe")),
-                "Select the VODKA executable (vodka.exe)"
+                "Select the Orbit executable (orbit.exe)"
             );
             ensure!(
                 !is_launcher_exe(path),
-                "That is the launcher itself (vodka-launcher.exe). Select vodka.exe instead."
+                "That is the launcher itself (orbit-launcher.exe). Select orbit.exe instead."
             );
         }
         "dataDir" => {
@@ -447,7 +447,7 @@ pub fn migrate_core_exe(paths: &mut Paths, beside: Option<&Path>) -> bool {
     if is_legacy_name
         && let Some(parent) = paths.larp_exe.parent()
     {
-        let sibling = parent.join("vodka.exe");
+        let sibling = parent.join("orbit.exe");
         if sibling.is_file() {
             paths.larp_exe = sibling;
             return true;
@@ -456,9 +456,9 @@ pub fn migrate_core_exe(paths: &mut Paths, beside: Option<&Path>) -> bool {
     if (paths.larp_exe.as_os_str().is_empty() || !paths.larp_exe.is_file())
         && let Some(dir) = beside
     {
-        let beside_vodka = dir.join("vodka.exe");
-        if beside_vodka.is_file() {
-            paths.larp_exe = beside_vodka;
+        let beside_orbit = dir.join("orbit.exe");
+        if beside_orbit.is_file() {
+            paths.larp_exe = beside_orbit;
             return true;
         }
     }
@@ -497,7 +497,7 @@ mod tests {
     fn migrates_legacy_rt_off_to_hardware() {
         let dir = tempfile::tempdir().unwrap();
         fs::write(
-            dir.path().join("launcher-config.json"),
+            dir.path().join("orbit-config.json"),
             r#"{"launch": {"rt": "off"}}"#,
         )
         .unwrap();
@@ -506,18 +506,18 @@ mod tests {
     }
 
     #[test]
-    fn migrates_legacy_larp_exe_to_vodka_exe() {
+    fn migrates_legacy_larp_exe_to_orbit_exe() {
         let dir = tempfile::tempdir().unwrap();
         let legacy = dir.path().join("larp.exe");
-        let vodka = dir.path().join("vodka.exe");
+        let orbit = dir.path().join("orbit.exe");
         fs::write(&legacy, b"old").unwrap();
-        fs::write(&vodka, b"new").unwrap();
+        fs::write(&orbit, b"new").unwrap();
         let mut paths = Paths {
             larp_exe: legacy,
             ..Paths::default()
         };
         assert!(migrate_core_exe(&mut paths, None));
-        assert_eq!(paths.larp_exe, vodka);
+        assert_eq!(paths.larp_exe, orbit);
     }
 
     #[test]

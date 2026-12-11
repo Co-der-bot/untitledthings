@@ -204,7 +204,7 @@ fn http_client(timeout: Duration) -> Result<Client> {
     Client::builder()
         .connect_timeout(Duration::from_secs(15))
         .timeout(timeout)
-        .user_agent(format!("VODKA-Launcher/{CURRENT_VERSION}"))
+        .user_agent(format!("Orbit-Launcher/{CURRENT_VERSION}"))
         .build()
         .context("Creating HTTP client for updater")
 }
@@ -252,7 +252,7 @@ fn check_source(source: Source) -> Result<UpdateInfo> {
     let name = source.name();
     let response = request
         .send()
-        .with_context(|| format!("Checking {name} for VODKA updates"))?;
+        .with_context(|| format!("Checking {name} for Orbit updates"))?;
     ensure!(
         response.status().is_success(),
         "{name} returned HTTP {}",
@@ -359,7 +359,7 @@ fn download_verified_zip(
     emit_progress(
         app,
         "downloading",
-        format!("Downloading VODKA v{}…", info.latest_version),
+        format!("Downloading Orbit v{}…", info.latest_version),
         0,
         info.asset_size,
     );
@@ -403,7 +403,7 @@ fn download_verified_zip(
             emit_progress(
                 app,
                 "downloading",
-                format!("Downloading VODKA v{}…", info.latest_version),
+                format!("Downloading Orbit v{}…", info.latest_version),
                 downloaded,
                 total,
             );
@@ -429,8 +429,8 @@ fn download_verified_zip(
     Ok(temp)
 }
 
-/// Relative path allowed to be extracted from a VODKA release archive.
-/// Never touches `data/`, `cache/`, runtime DLL folders, `launcher-config.json`, or game files.
+/// Relative path allowed to be extracted from an Orbit release archive.
+/// Never touches `data/`, `cache/`, runtime DLL folders, `orbit-config.json`, or game files.
 fn allowed_release_entry(raw: &str) -> Option<PathBuf> {
     let normalized = raw.replace('\\', "/");
     let trimmed = normalized.trim_start_matches("./");
@@ -450,7 +450,7 @@ fn allowed_release_entry(raw: &str) -> Option<PathBuf> {
     let second = iter.next();
     match (first, second) {
         (
-            "vodka.exe" | "larp.exe" | "vodka-launcher.exe" | "LICENSE" | "README.md"
+            "orbit.exe" | "larp.exe" | "orbit-launcher.exe" | "LICENSE" | "README.md"
             | "CHANGELOG.md",
             None,
         ) => Some(clean),
@@ -478,7 +478,7 @@ fn write_atomic_file(dest: &Path, bytes: &[u8]) -> Result<()> {
             if dest.exists() {
                 fs::remove_file(dest).with_context(|| {
                     format!(
-                        "Could not replace {} — close VODKA / the game before updating",
+                        "Could not replace {} — close Orbit / the game before updating",
                         dest.display()
                     )
                 })?;
@@ -527,13 +527,13 @@ fn self_replace_executable(current_exe: &Path, new_bytes: &[u8]) -> Result<()> {
 }
 
 /// Extract validated payload entries from `archive_file` into `install_dir`.
-/// Returns any new `vodka-launcher.exe` bytes separately so the caller can perform
-/// self-replacement only after every non-launcher file (including `vodka.exe`) succeeds.
+/// Returns any new `orbit-launcher.exe` bytes separately so the caller can perform
+/// self-replacement only after every non-launcher file (including `orbit.exe`) succeeds.
 fn apply_archive(archive_file: File, install_dir: &Path) -> Result<(Option<Vec<u8>>, bool)> {
     let mut archive = ZipArchive::new(archive_file).context("Opening downloaded ZIP archive")?;
     let mut entries: Vec<(PathBuf, Vec<u8>)> = Vec::new();
     let mut launcher_bytes: Option<Vec<u8>> = None;
-    let mut installed_vodka_exe = false;
+    let mut installed_orbit_exe = false;
 
     for i in 0..archive.len() {
         let mut member = archive.by_index(i).context("Reading ZIP entry")?;
@@ -559,11 +559,11 @@ fn apply_archive(archive_file: File, install_dir: &Path) -> Result<(Option<Vec<u
             "Archive member {} exceeded size limit",
             rel.display()
         );
-        if rel == Path::new("vodka-launcher.exe") {
+        if rel == Path::new("orbit-launcher.exe") {
             launcher_bytes = Some(bytes);
         } else {
-            if rel == Path::new("vodka.exe") {
-                installed_vodka_exe = true;
+            if rel == Path::new("orbit.exe") {
+                installed_orbit_exe = true;
             }
             entries.push((rel, bytes));
         }
@@ -571,12 +571,12 @@ fn apply_archive(archive_file: File, install_dir: &Path) -> Result<(Option<Vec<u
 
     ensure!(
         !entries.is_empty() || launcher_bytes.is_some(),
-        "Downloaded release archive contained no VODKA files"
+        "Downloaded release archive contained no Orbit files"
     );
 
-    // Replace vodka.exe first so if an external game process holds a lock we abort cleanly
+    // Replace orbit.exe first so if an external game process holds a lock we abort cleanly
     // before touching shader-replace/ or the launcher executable.
-    entries.sort_by_key(|(rel, _)| if rel == Path::new("vodka.exe") { 0 } else { 1 });
+    entries.sort_by_key(|(rel, _)| if rel == Path::new("orbit.exe") { 0 } else { 1 });
 
     // Track shipped shader-replace/ files so retired .dxil/.views files left over from
     // older releases are pruned once the new release is written.
@@ -604,14 +604,14 @@ fn apply_archive(archive_file: File, install_dir: &Path) -> Result<(Option<Vec<u
         }
     }
 
-    Ok((launcher_bytes, installed_vodka_exe))
+    Ok((launcher_bytes, installed_orbit_exe))
 }
 
-/// Download, SHA-256 verify, extract, self-replace, and relaunch VODKA from the latest GitHub Release.
+/// Download, SHA-256 verify, extract, self-replace, and relaunch Orbit from the latest GitHub Release.
 pub fn install_and_restart(app: &AppHandle, base: &Path, core_exe: &Path) -> Result<UpdateInfo> {
     let info = check()?;
     if !info.update_available {
-        bail!("VODKA v{} is already up to date", info.current_version);
+        bail!("Orbit v{} is already up to date", info.current_version);
     }
 
     let current_exe = std::env::current_exe().context("Locating current launcher executable")?;
@@ -620,12 +620,12 @@ pub fn install_and_restart(app: &AppHandle, base: &Path, core_exe: &Path) -> Res
             .parent()
             .map(Path::to_owned)
             .or_else(|| current_exe.parent().map(Path::to_owned))
-            .context("Could not determine VODKA install directory")?
+            .context("Could not determine Orbit install directory")?
     } else {
         current_exe
             .parent()
             .map(Path::to_owned)
-            .context("Could not determine VODKA install directory")?
+            .context("Could not determine Orbit install directory")?
     };
 
     let client = http_client(Duration::from_secs(300))?;
@@ -650,24 +650,24 @@ pub fn install_and_restart(app: &AppHandle, base: &Path, core_exe: &Path) -> Res
     emit_progress(
         app,
         "installing",
-        format!("Installing VODKA v{}…", info.latest_version),
+        format!("Installing Orbit v{}…", info.latest_version),
         0,
         None,
     );
     let archive_file = temp.reopen().context("Reopening downloaded update archive")?;
-    let (launcher_bytes, installed_vodka_exe) = apply_archive(archive_file, &install_dir)?;
+    let (launcher_bytes, installed_orbit_exe) = apply_archive(archive_file, &install_dir)?;
     drop(temp);
 
-    // Migrate saved launcher-config.json from legacy larp.exe -> vodka.exe if applicable.
-    if installed_vodka_exe {
+    // Migrate saved orbit-config.json from legacy larp.exe -> orbit.exe if applicable.
+    if installed_orbit_exe {
         if let Ok(mut cfg) = Config::load(base) {
             if crate::config::migrate_core_exe(&mut cfg.paths, Some(&install_dir)) {
                 let _ = cfg.save(base);
             }
         }
-        // Best-effort cleanup of stale larp.exe when vodka.exe is now installed alongside it.
+        // Best-effort cleanup of stale larp.exe when orbit.exe is now installed alongside it.
         let legacy = install_dir.join("larp.exe");
-        if legacy.is_file() && install_dir.join("vodka.exe").is_file() {
+        if legacy.is_file() && install_dir.join("orbit.exe").is_file() {
             let _ = fs::remove_file(&legacy);
         }
     }
@@ -675,7 +675,7 @@ pub fn install_and_restart(app: &AppHandle, base: &Path, core_exe: &Path) -> Res
     let mut relaunch_target = current_exe.clone();
     if let Some(new_launcher) = launcher_bytes {
         self_replace_executable(&current_exe, &new_launcher)?;
-        let canonical_launcher = install_dir.join("vodka-launcher.exe");
+        let canonical_launcher = install_dir.join("orbit-launcher.exe");
         if canonical_launcher != current_exe {
             let _ = write_atomic_file(&canonical_launcher, &new_launcher);
             relaunch_target = canonical_launcher;
@@ -685,7 +685,7 @@ pub fn install_and_restart(app: &AppHandle, base: &Path, core_exe: &Path) -> Res
     emit_progress(
         app,
         "restarting",
-        format!("Updated to v{} — restarting VODKA…", info.latest_version),
+        format!("Updated to v{} — restarting Orbit…", info.latest_version),
         0,
         None,
     );
@@ -737,9 +737,9 @@ mod tests {
             let f = File::create(&zip_path).unwrap();
             let mut zw = zip::ZipWriter::new(f);
             let opts = SimpleFileOptions::default();
-            zw.start_file("vodka.exe", opts).unwrap();
-            zw.write_all(b"NEW-VODKA-CORE").unwrap();
-            zw.start_file("vodka-launcher.exe", opts).unwrap();
+            zw.start_file("orbit.exe", opts).unwrap();
+            zw.write_all(b"NEW-ORBIT-CORE").unwrap();
+            zw.start_file("orbit-launcher.exe", opts).unwrap();
             zw.write_all(b"NEW-LAUNCHER").unwrap();
             zw.start_file("shader-replace/0123456789abcdef.pixel.dxil", opts)
                 .unwrap();
@@ -752,11 +752,11 @@ mod tests {
             zw.finish().unwrap();
         }
 
-        let (launcher, installed_vodka) =
+        let (launcher, installed_orbit) =
             apply_archive(File::open(&zip_path).unwrap(), dir.path()).unwrap();
-        assert!(installed_vodka);
+        assert!(installed_orbit);
         assert_eq!(launcher.as_deref(), Some(b"NEW-LAUNCHER".as_slice()));
-        assert_eq!(fs::read(dir.path().join("vodka.exe")).unwrap(), b"NEW-VODKA-CORE");
+        assert_eq!(fs::read(dir.path().join("orbit.exe")).unwrap(), b"NEW-ORBIT-CORE");
         assert_eq!(
             fs::read(dir.path().join("shader-replace/0123456789abcdef.pixel.dxil")).unwrap(),
             b"SHADER"
@@ -769,7 +769,7 @@ mod tests {
     #[test]
     fn allowed_github_hosts_rejects_untrusted_urls() {
         assert!(allowed_update_url(
-            "https://github.com/skuza-oss/vodka/releases/download/v0.2.0/vodka-win64.zip"
+            "https://github.com/skuza-oss/vodka/releases/download/v0.2.0/orbit-win64.zip"
         ));
         assert!(allowed_update_url(
             "https://objects.githubusercontent.com/abc/vodka-win64.zip"
