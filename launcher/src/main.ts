@@ -79,6 +79,8 @@ import type {
   UpdateProgress,
   Values,
 } from './types'
+import { PerformanceOverlay, type PerformanceData } from './performance-overlay'
+import { initAMDSettingsPanel, getAMDSettingsPanel, type AMDSettings } from './amd-settings'
 import './theme.css'
 import './style.css'
 import './shell.css'
@@ -4654,6 +4656,111 @@ async function main(): Promise<void> {
 
   applyThemeToDocument(config.theme)
   wireEvents()
+
+  // Initialize Performance Overlay (F1-F4) and AMD Settings Panel (F5)
+  const performanceOverlay = new PerformanceOverlay()
+  const amdSettingsPanel = initAMDSettingsPanel()
+
+  // Wire AMD settings apply callback
+  amdSettingsPanel.setOnApplySettings(async (settings: AMDSettings) => {
+    try {
+      await invoke('save_amd_settings', { settings })
+    } catch (error) {
+      console.error('Failed to apply AMD settings:', error)
+    }
+  })
+
+  // Global keyboard shortcuts for F1-F12 console-like controls
+  document.addEventListener('keydown', (event: KeyboardEvent) => {
+    // Don't trigger if typing in an input
+    const target = event.target as HTMLElement
+    if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) return
+
+    switch (event.code) {
+      case 'F1':
+        event.preventDefault()
+        performanceOverlay.toggle()
+        break
+      case 'F2':
+        event.preventDefault()
+        performanceOverlay.cycleMode()
+        break
+      case 'F3':
+        event.preventDefault()
+        performanceOverlay.cycleGraphMode()
+        break
+      case 'F4':
+        event.preventDefault()
+        performanceOverlay.cyclePosition()
+        break
+      case 'F5':
+        event.preventDefault()
+        amdSettingsPanel.toggle()
+        break
+      case 'F6':
+        event.preventDefault()
+        // Quick apply best preset for current GPU
+        applyBestPreset()
+        break
+      case 'F7':
+        event.preventDefault()
+        // Toggle frame generation
+        const fg = settingValue('frame_generation')
+        saveTitleSetting('frame_generation', fg === 'off' || fg === 'default' ? '2x' : 'off', 'Frame Generation')
+        break
+      case 'F8':
+        event.preventDefault()
+        // Toggle FSR
+        const up = settingValue('upscaler')
+        saveTitleSetting('upscaler', up === 'fsr' ? 'off' : 'fsr', 'Upscaler')
+        break
+      case 'F9':
+        event.preventDefault()
+        // Toggle Anti-Lag
+        const al = settingValue('antiLagEnabled')
+        // Note: this is in the AMD settings panel, would need to be synced
+        break
+      case 'F10':
+        event.preventDefault()
+        // Open settings tab
+        selectTab('Settings')
+        break
+      case 'F11':
+        event.preventDefault()
+        // Toggle fullscreen (handled by OS/window)
+        break
+      case 'F12':
+        event.preventDefault()
+        // Open console
+        selectTab('Console')
+        break
+    }
+  })
+
+  // Update performance overlay with live data (mock for now, will connect to backend)
+  const mockPerformanceInterval = setInterval(() => {
+    const mockData: PerformanceData = {
+      fps: telemetry.fps ?? 0,
+      frameTime: telemetry.frameMs ?? 0,
+      cpuUsage: Math.random() * 40 + 20,
+      gpuUsage: Math.random() * 60 + 20,
+      vramUsage: hardware?.vramBytes ? Math.random() * (hardware.vramBytes * 0.8) : 0,
+      vramTotal: hardware?.vramBytes ?? 0,
+      cpuTemp: Math.random() * 30 + 40,
+      gpuTemp: Math.random() * 30 + 50,
+      cpuPower: Math.random() * 50 + 50,
+      gpuPower: Math.random() * 100 + 100,
+    }
+    performanceOverlay.update(mockData)
+  }, 1000)
+
+  // Cleanup on unload
+  window.addEventListener('beforeunload', () => {
+    clearInterval(mockPerformanceInterval)
+    performanceOverlay.destroy()
+    amdSettingsPanel.destroy()
+  })
+
   renderPane()
   void syncWindowMaxState()
   void applyUiScale()

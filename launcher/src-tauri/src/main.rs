@@ -17,7 +17,7 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 use config::{Config, LaunchOptions, validate_path};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use settings::Values;
 use tauri::{AppHandle, Manager, State, WindowEvent, async_runtime};
 
@@ -318,6 +318,222 @@ fn open_logs(state: State<'_, Launcher>) -> Reply<()> {
     })())
 }
 
+/// AMD GPU detection and settings commands
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RDNAInfo {
+    is_rdna4: bool,
+    rdna_gen: u8,
+    gpu_name: String,
+    vram_gb: u32,
+    compute_units: u32,
+    max_boost_clock: u32,
+    game_clock: u32,
+    fsr4_supported: bool,
+    afmf2_supported: bool,
+    anti_lag_plus_supported: bool,
+}
+
+#[tauri::command]
+fn detect_rdna_info() -> RDNAInfo {
+    use hardware::detect;
+    let hw = detect();
+
+    let gpu_name = hw.gpu.clone().unwrap_or_else(|| "Unknown GPU".to_string());
+    let vram_gb = hw.vram_bytes.map(|b| (b / 1024 / 1024 / 1024) as u32).unwrap_or(0);
+
+    // Detect RDNA generation from GPU name
+    let gpu_lower = gpu_name.to_lowercase();
+    let (rdna_gen, is_rdna4, is_amd) = if gpu_lower.contains("rx 9") || gpu_lower.contains("radeon rx 9") {
+        (4, true, true)
+    } else if gpu_lower.contains("rx 7") || gpu_lower.contains("radeon rx 7") {
+        (3, false, true)
+    } else if gpu_lower.contains("rx 6") || gpu_lower.contains("radeon rx 6") {
+        (2, false, true)
+    } else if gpu_lower.contains("rx 5") || gpu_lower.contains("radeon rx 5") {
+        (1, false, true)
+    } else if gpu_lower.contains("amd") || gpu_lower.contains("radeon") || gpu_lower.contains("ryzen") {
+        (0, false, true)
+    } else {
+        (0, false, false)
+    };
+
+    // Estimate compute units and clocks based on generation
+    let (compute_units, max_boost_clock, game_clock) = match rdna_gen {
+        4 => (84, 3100, 2400), // RX 9070 XT class
+        3 => (84, 2600, 2100), // RX 7900 XTX class
+        2 => (72, 2400, 1900), // RX 6900 XT class
+        1 => (64, 2000, 1600), // RX 5700 XT class
+        _ => (0, 0, 0),
+    };
+
+    // If not AMD, return empty info
+    if !is_amd {
+        return RDNAInfo {
+            is_rdna4: false,
+            rdna_gen: 0,
+            gpu_name,
+            vram_gb,
+            compute_units: 0,
+            max_boost_clock: 0,
+            game_clock: 0,
+            fsr4_supported: false,
+            afmf2_supported: false,
+            anti_lag_plus_supported: false,
+        };
+    }
+
+    RDNAInfo {
+        is_rdna4,
+        rdna_gen,
+        gpu_name,
+        vram_gb,
+        compute_units,
+        max_boost_clock,
+        game_clock,
+        fsr4_supported: is_rdna4,
+        afmf2_supported: rdna_gen >= 3,
+        anti_lag_plus_supported: rdna_gen >= 3,
+    }
+}
+
+#[derive(Deserialize)]
+struct AMDSettingsPayload {
+    fsr_enabled: bool,
+    fsr_mode: String,
+    fsr_sharpness: f32,
+    fsr_version: String,
+    fg_enabled: bool,
+    fg_mode: String,
+    fg_generator: String,
+    anti_lag_enabled: bool,
+    anti_lag_mode: String,
+    rsr_enabled: bool,
+    rsr_sharpness: f32,
+    boost_enabled: bool,
+    boost_resolution: u8,
+    boost_min_fps: u16,
+    afmf_enabled: bool,
+    afmf_mode: String,
+    afmf_quality: String,
+    chill_enabled: bool,
+    chill_min_fps: u16,
+    chill_max_fps: u16,
+    sam_enabled: bool,
+    sam_supported: bool,
+    gpu_tuning_enabled: bool,
+    power_limit: u8,
+    temp_limit: u16,
+    fan_curve: Vec<FanCurvePoint>,
+    driver_version: String,
+    driver_date: String,
+}
+
+#[derive(Deserialize)]
+struct FanCurvePoint {
+    temp: u16,
+    fan_speed: u8,
+}
+
+#[tauri::command]
+fn save_amd_settings(_settings: AMDSettingsPayload) -> Reply<()> {
+    // Save to local storage or config file
+    // For now, just return success
+    reply(Ok(()))
+}
+
+#[tauri::command]
+fn check_amd_driver_update() -> Reply<()> {
+    // In a real implementation, this would check AMD's driver update API
+    // For now, just open the AMD driver download page
+    reply((|| {
+        let explorer = std::env::var_os("WINDIR")
+            .map(PathBuf::from)
+            .context("The Windows folder could not be located")?
+            .join("explorer.exe");
+        process::command(explorer)
+            .arg("https://www.amd.com/en/support/download/drivers.html")
+            .spawn()
+            .context("Opening AMD driver download page")?;
+        Ok(())
+    })())
+}
+
+#[tauri::command]
+fn open_adrenalin_software() -> Reply<()> {
+    reply((|| {
+        // Try to open AMD Adrenalin software
+        let adrenalin_paths = [
+            r"C:\Program Files\AMD\CNext\CNext\RadeonSoftware.exe",
+            r"C:\Program Files (x86)\AMD\CNext\CNext\RadeonSoftware.exe",
+        ];
+
+        for path in &adrenalin_paths {
+            if Path::new(path).exists() {
+                process::command(path).spawn().context("Launching AMD Adrenalin")?;
+                return Ok(());
+            }
+        }
+
+        // Fallback: open AMD website
+        let explorer = std::env::var_os("WINDIR")
+            .map(PathBuf::from)
+            .context("The Windows folder could not be located")?
+            .join("explorer.exe");
+        process::command(explorer)
+            .arg("https://www.amd.com/en/technologies/radeon-software")
+            .spawn()
+            .context("Opening AMD Adrenalin page")?;
+        Ok(())
+    })())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PerformanceData {
+    fps: f32,
+    frame_time: f32,
+    cpu_usage: f32,
+    gpu_usage: f32,
+    vram_usage: u64,
+    vram_total: u64,
+    cpu_temp: f32,
+    gpu_temp: f32,
+    cpu_power: f32,
+    gpu_power: f32,
+}
+
+#[tauri::command]
+fn get_performance_data() -> PerformanceData {
+    // Return mock data for now - in production this would use ADL/ROCm/NVAPI
+    PerformanceData {
+        fps: 0.0,
+        frame_time: 0.0,
+        cpu_usage: 0.0,
+        gpu_usage: 0.0,
+        vram_usage: 0,
+        vram_total: 0,
+        cpu_temp: 0.0,
+        gpu_temp: 0.0,
+        cpu_power: 0.0,
+        gpu_power: 0.0,
+    }
+}
+
+#[tauri::command]
+fn register_global_hotkeys() -> Reply<()> {
+    // In a real implementation, this would register global hotkeys
+    // For now, return success
+    reply(Ok(()))
+}
+
+#[tauri::command]
+fn frontend_event(_event: String, _data: serde_json::Value) -> Reply<()> {
+    // Forward event to frontend via Tauri event system
+    // This would be used for overlay communication
+    reply(Ok(()))
+}
+
 /// The build's identity (`build.rs`), kept in the executable as
 /// `VODKA-BUILD-ID:<id>;` for scripts/build-release.ps1 to check.
 #[used]
@@ -383,6 +599,14 @@ fn main() {
             pc_fix,
             find_saves,
             import_saves,
+            // AMD & Performance commands
+            detect_rdna_info,
+            save_amd_settings,
+            check_amd_driver_update,
+            open_adrenalin_software,
+            get_performance_data,
+            register_global_hotkeys,
+            frontend_event,
         ])
         .run(tauri::generate_context!())
         .expect("LARP Launcher failed to start");

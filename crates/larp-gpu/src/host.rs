@@ -1831,18 +1831,22 @@ fn create() -> windows::core::Result<Host> {
             );
 
             // Log the HRESULT regardless of success/failure
+            let hresult_code = match &hr {
+                Ok(_) => 0,
+                Err(e) => e.code().0,
+            };
             tracing::info!(
-                hr = format_args!("{:#010x}", hr.0),
+                hr = format_args!("{:#010x}", hresult_code),
                 success = hr.is_ok(),
                 "D3D12CreateDevice result"
             );
 
-            if hr.is_err() {
+            if let Err(e) = &hr {
                 let adapter_vendor = adapter.as_ref().and_then(|a| a.GetDesc1().ok()).map(|d| d.VendorId);
-                let is_amd = adapter_vendor == Some(0x1002);
+                let hresult_val = e.code().0;
                 tracing::error!(
-                    hr = format_args!("{:#010x}", hr.0),
-                    error = %hr,
+                    hr = format_args!("{:#010x}", hresult_val),
+                    error = %hresult_val,
                     adapter_used = adapter.is_some(),
                     adapter_vendor = adapter_vendor.map(|v| match v {
                         0x1002 => "AMD (priority)",

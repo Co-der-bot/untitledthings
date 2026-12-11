@@ -3112,3 +3112,513 @@ dd {
   color: var(--fg-muted);
   font-style: italic;
 }
+
+/* ============================================================================
+ * AMD Settings Panel Styles
+ * Console-like design with tabbed interface
+ * ============================================================================ */
+
+.amd-panel {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 10000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.amd-panel.hidden {
+  display: none;
+}
+
+.amd-panel-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.7);
+  backdrop-filter: blur(4px);
+  animation: amd-backdrop-in 0.2s var(--ease);
+}
+
+@keyframes amd-backdrop-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.amd-panel-container {
+  position: relative;
+  width: 95vw;
+  max-width: 1100px;
+  height: 90vh;
+  max-height: 800px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: 0 24px 48px rgba(0, 0, 0, 0.4), 0 0 0 1px var(--border-strong);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  pointer-events: auto;
+  animation: amd-panel-in 0.25s var(--ease);
+}
+
+@keyframes amd-panel-in {
+  from { opacity: 0; transform: scale(0.96) translateY(8px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+.amd-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.amd-panel-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.amd-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, transparent);
+  border-radius: var(--radius-pill);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.amd-panel-title h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--fg);
+}
+
+.gpu-name {
+  font-size: 12px;
+  color: var(--fg-muted);
+  font-weight: 450;
+}
+
+.amd-panel-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.amd-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  font-weight: 550;
+  background: var(--surface);
+  color: var(--fg);
+  transition: all var(--dur) var(--ease);
+}
+
+.amd-btn:hover:not(:disabled) {
+  background: var(--bg);
+  border-color: var(--border-strong);
+}
+
+.amd-btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.amd-btn.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-fg);
+}
+
+.amd-btn.primary:hover:not(:disabled) {
+  filter: brightness(1.1);
+  border-color: var(--accent);
+}
+
+.amd-btn.secondary {
+  background: transparent;
+}
+
+.amd-btn.icon {
+  padding: 7px 10px;
+  font-size: 16px;
+  line-height: 1;
+}
+
+.amd-btn.sm {
+  padding: 5px 10px;
+  font-size: 11px;
+}
+
+.amd-panel-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 0 8px 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+  overflow-x: auto;
+}
+
+.amd-panel-tabs [role="tab"] {
+  flex: 1 0 auto;
+  min-width: 0;
+  padding: 9px 14px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  font-size: 11.5px;
+  font-weight: 550;
+  color: var(--fg-muted);
+  background: transparent;
+  transition: all var(--dur) var(--ease);
+  white-space: nowrap;
+}
+
+.amd-panel-tabs [role="tab"]:hover {
+  color: var(--fg);
+  background: color-mix(in srgb, var(--fg) 5%, transparent);
+}
+
+.amd-panel-tabs [role="tab"][aria-selected="true"] {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+.amd-panel-content {
+  flex: 1;
+  overflow: auto;
+  padding: 16px 20px;
+}
+
+.amd-tab-panel {
+  animation: amd-tab-in 0.2s var(--ease);
+}
+
+@keyframes amd-tab-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.amd-section {
+  margin-bottom: 20px;
+}
+
+.amd-section:last-child {
+  margin-bottom: 0;
+}
+
+.amd-section h3 {
+  margin: 0 0 6px;
+  font-family: var(--font-display);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.amd-desc {
+  margin: 0 0 14px;
+  font-size: 12px;
+  color: var(--fg-muted);
+  line-height: 1.5;
+}
+
+.amd-field {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 0;
+}
+
+.amd-field:not(:last-child) {
+  border-bottom: 1px solid var(--border);
+}
+
+.amd-field-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.amd-field-info strong {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--fg);
+}
+
+.amd-field-info small {
+  font-size: 11px;
+  color: var(--fg-muted);
+}
+
+.amd-value {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  color: var(--accent);
+}
+
+/* Switch */
+.amd-switch {
+  position: relative;
+  width: 44px;
+  height: 24px;
+  flex-shrink: 0;
+}
+
+.amd-switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.amd-switch-track {
+  position: absolute;
+  inset: 0;
+  background: var(--border-strong);
+  border-radius: var(--radius-pill);
+  transition: background var(--dur) var(--ease);
+}
+
+.amd-switch-track::before {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 20px;
+  height: 20px;
+  background: var(--fg);
+  border-radius: 50%;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+  transition: transform var(--dur) var(--ease);
+}
+
+.amd-switch input:checked + .amd-switch-track {
+  background: var(--accent);
+}
+
+.amd-switch input:checked + .amd-switch-track::before {
+  transform: translateX(20px);
+  background: var(--accent-fg);
+}
+
+/* Segmented Control */
+.amd-segmented {
+  display: inline-flex;
+  gap: 4px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 3px;
+}
+
+.amd-segmented [data-value] {
+  padding: 6px 12px;
+  border: none;
+  border-radius: var(--radius-xs);
+  font-size: 11.5px;
+  font-weight: 550;
+  color: var(--fg-muted);
+  background: transparent;
+  transition: all var(--dur) var(--ease);
+  white-space: nowrap;
+}
+
+.amd-segmented [data-value]:hover:not(:disabled) {
+  color: var(--fg);
+  background: color-mix(in srgb, var(--fg) 8%, transparent);
+}
+
+.amd-segmented [data-value].active {
+  color: var(--accent-fg);
+  background: var(--accent);
+}
+
+.amd-segmented [data-value]:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  margin-left: 4px;
+  border-radius: var(--radius-pill);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, transparent);
+}
+
+/* Range Inputs */
+.amd-field input[type="range"] {
+  flex: 1;
+  max-width: 280px;
+  height: 6px;
+  -webkit-appearance: none;
+  appearance: none;
+  background: var(--bg);
+  border-radius: 3px;
+  outline: none;
+}
+
+.amd-field input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--accent);
+  cursor: pointer;
+  transition: transform var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
+}
+
+.amd-field input[type="range"]::-webkit-slider-thumb:hover {
+  transform: scale(1.2);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+.amd-field input[type="range"]::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border: none;
+  border-radius: 50%;
+  background: var(--accent);
+  cursor: pointer;
+}
+
+/* Callouts */
+.amd-callout {
+  display: flex;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  margin-top: 12px;
+}
+
+.amd-callout.warning {
+  background: color-mix(in srgb, var(--warn) 10%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent);
+}
+
+.amd-callout.info {
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+.callout-icon {
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  color: var(--warn);
+}
+
+.amd-callout.info .callout-icon {
+  color: var(--accent);
+}
+
+.amd-callout > div {
+  flex: 1;
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.amd-callout strong {
+  color: var(--fg);
+}
+
+/* Fan Curve Editor */
+.amd-fan-curve {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.fan-curve-point {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.fan-curve-point input {
+  width: 70px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.fan-curve-point input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.fan-curve-point span {
+  color: var(--fg-muted);
+  font-family: var(--font-mono);
+}
+
+/* Driver Info Grid */
+.driver-info-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.driver-info-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+}
+
+.driver-label {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--fg-subtle);
+}
+
+.driver-value {
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--fg);
+}
+
+/* Hidden utility */
+.hidden {
+  display: none !important;
+}
