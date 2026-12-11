@@ -17,6 +17,88 @@ use windows::Win32::Graphics::Dxgi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{CreateEventW, INFINITE, WaitForSingleObject};
 
+/// Select the best GPU adapter for the host device.
+/// Prefers discrete GPUs (NVIDIA, AMD, Intel Arc) over integrated graphics.
+fn select_best_adapter() -> Option<IDXGIAdapter1> {
+    // SAFETY: plain DXGI queries; the descriptors are filled by DXGI.
+    unsafe {
+        let factory: IDXGIFactory1 = match CreateDXGIFactory1() {
+            Ok(f) => f,
+            Err(e) => {
+                tracing::warn!(error = %e, "DXGI factory: failed to create");
+                return None;
+            }
+        };
+
+        // Try to use IDXGIFactory6 for GPU preference enumeration (Windows 10 1809+)
+        let factory6: Option<IDXGIFactory6> = factory.cast().ok();
+
+        let mut adapters: Vec<IDXGIAdapter1> = Vec::new();
+        if let Some(f6) = factory6 {
+            let mut i = 0;
+            while let Ok(a) = f6.EnumAdapterByGpuPreference::<IDXGIAdapter1>(i, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE) {
+                adapters.push(a);
+                i += 1;
+            }
+        } else {
+            let mut i = 0;
+            while let Ok(a) = factory.EnumAdapters1(i) {
+                adapters.push(a);
+                i += 1;
+            }
+        }
+
+        if adapters.is_empty() {
+            tracing::warn!("DXGI: no adapters found");
+            return None;
+        }
+
+        // Filter hardware adapters (non-software) with dedicated video memory or known GPU vendors
+        let hardware: Vec<_> = adapters
+            .into_iter()
+            .filter_map(|a| a.GetDesc1().ok().map(|d| (a, d)))
+            .filter(|(_, d)| {
+                let is_software = (d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32) != 0;
+                let is_known_vendor = matches!(d.VendorId, 0x10de | 0x1002 | 0x8086);
+                let has_vram = d.DedicatedVideoMemory > 0;
+                !is_software && (has_vram || is_known_vendor)
+            })
+            .collect();
+
+        if hardware.is_empty() {
+            tracing::warn!("DXGI: no hardware adapters found");
+            return None;
+        }
+
+        // Score each adapter: prefer discrete GPUs with more VRAM
+        // NVIDIA (0x10de), AMD (0x1002), Intel Arc (0x8086 with high VRAM) get higher scores
+        let mut best: Option<(IDXGIAdapter1, u64, u32)> = None; // (adapter, score, vendor)
+        for (adapter, desc) in hardware {
+            let mut score: u64 = desc.DedicatedVideoMemory as u64;
+            // Boost score for known discrete GPU vendors
+            match desc.VendorId {
+                0x10de => score += 1u64 << 50, // NVIDIA
+                0x1002 => score += 1u64 << 49, // AMD
+                0x8086 if desc.DedicatedVideoMemory > (1usize << 30) => score += 1u64 << 48, // Intel Arc (has significant VRAM)
+                _ => {}
+            }
+            if best.as_ref().is_none_or(|(_, s, _)| score > *s) {
+                best = Some((adapter, score, desc.VendorId));
+            }
+        }
+
+        let (adapter, score, vendor) = best.unwrap();
+        let vendor_name = match vendor {
+            0x10de => "NVIDIA",
+            0x1002 => "AMD",
+            0x8086 => "Intel",
+            _ => "Unknown",
+        };
+        tracing::info!(vendor = vendor_name, vram_gb = (adapter.GetDesc1().ok().map(|d| d.DedicatedVideoMemory as f64 / (1u64 << 30) as f64).unwrap_or(0.0)), score, "DXGI: selected adapter");
+        Some(adapter)
+    }
+}
+
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{Interface, PCWSTR, w};
 
@@ -1692,8 +1774,22 @@ fn create() -> windows::core::Result<Host> {
                 dred.SetPageFaultEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
             }
         }
+        // Select the best GPU adapter (prefer discrete over integrated)
+        let adapter = select_best_adapter();
         let mut device: Option<ID3D12Device> = None;
-        D3D12CreateDevice(None, D3D_FEATURE_LEVEL_12_0, &mut device)?;
+        // SAFETY: adapter is either a valid IDXGIAdapter1 or null; feature level is valid.
+        {
+            // cast returns owned IUnknown, so we need to keep it alive
+            let adapter_owned: Option<windows::core::IUnknown> = adapter.as_ref().map(|a| {
+                a.cast::<IDXGIAdapter>().unwrap().cast::<windows::core::IUnknown>().unwrap()
+            });
+            let adapter_param: Option<&windows::core::IUnknown> = adapter_owned.as_ref();
+            D3D12CreateDevice(
+                adapter_param,
+                D3D_FEATURE_LEVEL_12_0,
+                &mut device,
+            )?;
+        }
         let device = device.ok_or_else(windows::core::Error::empty)?;
         // Before any swap chain is made (skip Streamline if Intel XeSS FG is requested).
         if !crate::xefg::on() {
@@ -1740,19 +1836,25 @@ fn create() -> windows::core::Result<Host> {
         let event = CreateEventW(None, false, false, None)?;
         let rtv_size = device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
         let dsv_size = device.GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
-        let adapter = CreateDXGIFactory2::<IDXGIFactory4>(DXGI_CREATE_FACTORY_FLAGS(0))
-            .and_then(|factory| factory.EnumAdapterByLuid::<IDXGIAdapter3>(device.GetAdapterLuid()))
-            .ok();
+        // Use our selected adapter (cast to IDXGIAdapter3 for memory budget queries)
+        let adapter: Option<IDXGIAdapter3> = adapter.and_then(|a| a.cast().ok());
         let nvidia = adapter
             .as_ref()
             .and_then(|a| a.GetDesc1().ok())
             .is_some_and(|d| d.VendorId == 0x10de);
+        let amd = adapter
+            .as_ref()
+            .and_then(|a| a.GetDesc1().ok())
+            .is_some_and(|d| d.VendorId == 0x1002);
         larp_shader::emit::set_host_nvidia(nvidia);
         if nvidia && larp_shader::emit::host_float_bits() != 0 {
             tracing::info!(
                 bits = larp_shader::emit::host_float_bits(),
                 "NVIDIA float forms enabled (LARP_HOST_FLOAT: FMax/FMin, med3 clamp, legacy_mul)"
             );
+        }
+        if amd {
+            tracing::info!("AMD GPU detected: FSR/FidelityFX paths available");
         }
         tracing::info!("host device: D3D12 device made");
         // Before anything else has a static sampler (larpcity/larp #1858 + #3431).
