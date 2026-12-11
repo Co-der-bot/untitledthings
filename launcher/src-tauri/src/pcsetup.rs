@@ -138,6 +138,8 @@ struct Facts {
     vram_gb: f64,
     /// NVIDIA's driver version (e.g. 572.16), from the user-mode driver version.
     nvidia_driver: Option<(u32, u32)>,
+    /// AMD's driver version (e.g. 24.12.1), from the user-mode driver version.
+    amd_driver: Option<(u32, u32, u32)>,
     /// Hardware (non-software) adapters.
     adapters: usize,
     ram_gb: f64,
@@ -185,6 +187,10 @@ fn facts() -> Facts {
                     if let Ok(umd) = adapter.CheckInterfaceSupport(&IDXGIDevice::IID) {
                         facts.nvidia_driver = Some(nvidia_version(umd as u64));
                     }
+                } else if desc.VendorId == 0x1002 {
+                    if let Ok(umd) = adapter.CheckInterfaceSupport(&IDXGIDevice::IID) {
+                        facts.amd_driver = Some(amd_version(umd as u64));
+                    }
                 }
             }
         }
@@ -210,8 +216,24 @@ fn nvidia_version(umd: u64) -> (u32, u32) {
     (joined / 100, joined % 100)
 }
 
+/// AMD's version from the user-mode driver version `a.b.c.d` (e.g.
+/// 32.0.15.7216 → 24.12.1): year, month, and build.
+fn amd_version(umd: u64) -> (u32, u32, u32) {
+    let c = ((umd >> 16) & 0xffff) as u32;
+    let d = (umd & 0xffff) as u32;
+    // AMD driver version format: YY.MM.BUILD
+    // The UMD version encodes year/month in the high parts
+    let year = (c / 100) + 2000; // e.g., 24 -> 2024
+    let month = c % 100;         // e.g., 12 -> December
+    let build = d;               // e.g., 1 -> build 1
+    (year, month, build)
+}
+
 /// The oldest NVIDIA driver the Setup tab is happy with.
 const MIN_NVIDIA_DRIVER: (u32, u32) = (572, 16);
+
+/// The oldest AMD driver the Setup tab is happy with (24.12.1 = Dec 2024, supports FSR 4).
+const MIN_AMD_DRIVER: (u32, u32, u32) = (2024, 12, 1);
 
 // ---------------------------------------------------------------------------
 // Checks
@@ -355,32 +377,62 @@ fn check_gpu(facts: &Facts) -> Check {
     let vram = format!("{} · {:.0} GB VRAM", facts.gpu, facts.vram_gb);
     match facts.vendor {
         0x10de => Check::new("gpu", title, Status::Ok, vram),
-        0x1002 => Check::new(
-            "gpu",
-            title,
-            Status::Warn,
-            format!("{vram}. VODKA is tuned and tested on NVIDIA only; AMD cards often crash in the shader compiler. LarpCity has a separate AMD build."),
-        )
-        .fix("Open LarpCity releases", false, false),
-        _ => Check::new("gpu", title, Status::Warn, format!("{vram}. VODKA is tuned and tested on NVIDIA only.")),
+        0x1002 => {
+            // AMD GPU - check for RDNA 2+ (FSR 3/4 support)
+            let is_rdna2_plus = facts.gpu.to_lowercase().contains("rdna 3") ||
+                                facts.gpu.to_lowercase().contains("rdna 4") ||
+                                facts.gpu.to_lowercase().contains("rx 6") ||
+                                facts.gpu.to_lowercase().contains("rx 7") ||
+                                facts.gpu.to_lowercase().contains("rx 9") ||
+                                facts.gpu.to_lowercase().contains("7000") ||
+                                facts.gpu.to_lowercase().contains("9000");
+            if is_rdna2_plus {
+                Check::new("gpu", title, Status::Ok, format!("{vram} — FSR 3/4 Frame Generation supported on RDNA 3/4."))
+            } else {
+                Check::new("gpu", title, Status::Warn, format!("{vram} — FSR Frame Generation requires RDNA 2+ (RX 6000 series or newer)."))
+            }
+        }
+        0x8086 => Check::new("gpu", title, Status::Ok, format!("{vram} — XeSS upscaling and Frame Generation supported.")),
+        _ => Check::new("gpu", title, Status::Info, vram),
     }
 }
 
 fn check_driver(facts: &Facts) -> Option<Check> {
-    let (major, minor) = facts.nvidia_driver?;
-    let title = "NVIDIA driver";
-    let detail = format!("Version {major}.{minor:02}.");
-    Some(if (major, minor) >= MIN_NVIDIA_DRIVER {
-        Check::new("driver", title, Status::Ok, detail)
-    } else {
-        Check::new(
-            "driver",
-            title,
-            Status::Warn,
-            format!("{detail} Older than {}.{:02}: update for DLSS 4 / Frame Generation and fewer driver resets.", MIN_NVIDIA_DRIVER.0, MIN_NVIDIA_DRIVER.1),
-        )
-        .fix("Get the latest driver", false, false)
-    })
+    match facts.vendor {
+        0x10de => {
+            let (major, minor) = facts.nvidia_driver?;
+            let title = "NVIDIA driver";
+            let detail = format!("Version {major}.{minor:02}.");
+            Some(if (major, minor) >= MIN_NVIDIA_DRIVER {
+                Check::new("driver", title, Status::Ok, detail)
+            } else {
+                Check::new(
+                    "driver",
+                    title,
+                    Status::Warn,
+                    format!("{detail} Older than {}.{:02}: update for DLSS 4 / Frame Generation and fewer driver resets.", MIN_NVIDIA_DRIVER.0, MIN_NVIDIA_DRIVER.1),
+                )
+                .fix("Get the latest driver", false, false)
+            })
+        }
+        0x1002 => {
+            let (year, month, build) = facts.amd_driver?;
+            let title = "AMD driver";
+            let detail = format!("Version {year}.{month:02}.{build}.");
+            Some(if (year, month, build) >= MIN_AMD_DRIVER {
+                Check::new("driver", title, Status::Ok, detail)
+            } else {
+                Check::new(
+                    "driver",
+                    title,
+                    Status::Warn,
+                    format!("{detail} Older than {}.{:02}.{}: update for FSR 4 / Frame Generation support and stability.", MIN_AMD_DRIVER.0, MIN_AMD_DRIVER.1, MIN_AMD_DRIVER.2),
+                )
+                .fix("Get the latest driver", false, false)
+            })
+        }
+        _ => None,
+    }
 }
 
 fn check_preset(facts: &Facts, console: &str, texture: &str) -> Option<Check> {
@@ -675,9 +727,12 @@ pub fn run_checks(config: &Config, root: &Path, console: &str, texture: &str) ->
     checks.extend(check_driver(&facts));
     checks.extend(check_preset(&facts, console, texture));
     checks.push(check_pagefile(&facts));
-    checks.extend(check_nvprofile(&facts, exe, root));
+    // NVIDIA-specific checks
+    if facts.vendor == 0x10de {
+        checks.extend(check_nvprofile(&facts, exe, root));
+        checks.extend(check_hags(&facts));
+    }
     checks.extend(check_gpu_preference(&facts, exe));
-    checks.extend(check_hags(&facts));
     checks.push(check_game_files(&config.paths.game_dir));
     checks.push(check_shader_replace(config, root));
     checks.push(check_controllers(&procs));

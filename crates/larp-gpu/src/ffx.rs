@@ -303,6 +303,38 @@ pub fn versions(create_desc_type: u64) -> Vec<(u64, String)> {
         .collect()
 }
 
+/// Parses a FidelityFX version string (e.g., "4.0.0" or "3.1.2") into a comparable integer.
+/// Returns major * 1_000_000 + minor * 1000 + patch, or 0 if parsing fails.
+pub fn parse_version(version: &str) -> u32 {
+    let parts: Vec<&str> = version.split('.').collect();
+    if parts.len() >= 3 {
+        let major = parts[0].parse::<u32>().unwrap_or(0);
+        let minor = parts[1].parse::<u32>().unwrap_or(0);
+        let patch = parts[2].parse::<u32>().unwrap_or(0);
+        major * 1_000_000 + minor * 1000 + patch
+    } else if parts.len() == 2 {
+        let major = parts[0].parse::<u32>().unwrap_or(0);
+        let minor = parts[1].parse::<u32>().unwrap_or(0);
+        major * 1_000_000 + minor * 1000
+    } else {
+        0
+    }
+}
+
+/// Checks if the runtime offers FSR 4 upscaling (version >= 4.0.0) on this device.
+pub fn has_fsr4_upscaler() -> bool {
+    versions(CREATE_UPSCALE)
+        .into_iter()
+        .any(|(_, name)| parse_version(&name) >= 4_000_000)
+}
+
+/// Checks if the runtime offers FSR 4 frame generation (version >= 4.0.0) on this device.
+pub fn has_fsr4_framegeneration() -> bool {
+    versions(CREATE_FRAMEGENERATION)
+        .into_iter()
+        .any(|(_, name)| parse_version(&name) >= 4_000_000)
+}
+
 /// The version a made context runs, as the runtime names it.
 pub fn provider(context: &mut Context) -> Option<String> {
     let api = api()?;
@@ -357,11 +389,19 @@ fn load() -> Result<String, String> {
         }
     };
     let _ = API.set(api);
-    let names = |kind| {
-        let v: Vec<String> = versions(kind).into_iter().map(|(_, name)| name).collect();
-        if v.is_empty() { "none".to_owned() } else { v.join(", ") }
-    };
-    let upscaler = names(CREATE_UPSCALE);
-    let framegeneration = names(CREATE_FRAMEGENERATION);
-    Ok(format!("FidelityFX loader {path}; upscaler versions {upscaler}; frame generation versions {framegeneration}"))
+    let upscaler_versions = versions(CREATE_UPSCALE);
+    let fg_versions = versions(CREATE_FRAMEGENERATION);
+    let upscaler_names: Vec<String> = upscaler_versions.iter().map(|(_, name)| name.clone()).collect();
+    let fg_names: Vec<String> = fg_versions.iter().map(|(_, name)| name.clone()).collect();
+    let has_fsr4_upscaler = upscaler_versions.iter().any(|(_, name)| parse_version(name) >= 4_000_000);
+    let has_fsr4_fg = fg_versions.iter().any(|(_, name)| parse_version(name) >= 4_000_000);
+    tracing::info!(
+        loader_path = %path,
+        upscaler_versions = ?upscaler_names,
+        framegen_versions = ?fg_names,
+        fsr4_upscaler = has_fsr4_upscaler,
+        fsr4_framegen = has_fsr4_fg,
+        "FidelityFX loader initialized"
+    );
+    Ok(format!("FidelityFX loader {path}; upscaler versions {}; frame generation versions {}", upscaler_names.join(", "), fg_names.join(", ")))
 }

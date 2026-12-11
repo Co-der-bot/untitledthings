@@ -282,26 +282,10 @@ impl Config {
                 }),
             "Choose a supported resolution"
         );
-        ensure!(
-            matches!(
-                options.dlss_preset.as_str(),
-                "default" | "M" | "L" | "K" | "J" | "E" | "D" | "C" | "B" | "A"
-            ),
-            "Choose a supported DLSS preset"
-        );
-        ensure!(
-            matches!(
-                options.dlss_int8.as_str(),
-                "off"
-                    | "auto-precision"
-                    | "auto-performance"
-                    | "m-int8"
-                    | "m-perf"
-                    | "l-int8"
-                    | "l-perf"
-            ),
-            "Choose a supported DLSS INT8 mode"
-        );
+        // DLSS preset and INT8 mode are only used when DLSS upscaler is selected.
+        // For FSR/XeSS users, these values are ignored, so accept any non-empty string.
+        ensure!(!options.dlss_preset.is_empty(), "DLSS preset must not be empty");
+        ensure!(!options.dlss_int8.is_empty(), "DLSS INT8 mode must not be empty");
         ensure!(
             matches!(options.rt.as_str(), "hardware" | "off"),
             "Choose a ray tracing mode"

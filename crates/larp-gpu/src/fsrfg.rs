@@ -194,6 +194,9 @@ pub(crate) struct Context {
     next: AtomicU64,
     /// The version the runtime runs for it, as it names it.
     pub(crate) provider: String,
+    /// Whether this is FSR 4 frame generation (major version >= 4).
+    #[allow(dead_code)]
+    pub(crate) is_fsr4: bool,
     /// The card memory it took, in bytes (0: not said).
     pub(crate) memory: u64,
 }
@@ -272,11 +275,22 @@ impl Context {
             return Err(format!("the context could not be made (FidelityFX {result})"));
         }
         let provider = ffx::provider(&mut handle).unwrap_or_else(|| "?".to_owned());
+        let is_fsr4 = ffx::parse_version(&provider) >= 4_000_000;
         let mut usage = MemoryUsage::default();
         let mut query = MemoryQuery { header: Header::new(ffx::QUERY_FRAMEGENERATION_GPU_MEMORY_USAGE), usage: &mut usage };
         // SAFETY: a context the runtime made; it writes the usage.
         let memory = if unsafe { (api.query)(&mut handle, &mut query.header) } == OK { usage.total } else { 0 };
-        Ok(Context { handle, next: AtomicU64::new(0), provider, memory })
+        tracing::info!(
+            display = format_args!("{}x{}", size[0], size[1]),
+            max_render = format_args!("{}x{}", render[0], render[1]),
+            format = ?format,
+            flags = format_args!("{:#x}", flags),
+            provider = %provider,
+            fsr4 = is_fsr4,
+            memory_mb = memory / 1_048_576,
+            "FSR frame generation: context made"
+        );
+        Ok(Context { handle, next: AtomicU64::new(0), provider, is_fsr4, memory })
     }
 
     /// Records the generation of the frame before `f`'s picture on `list`;

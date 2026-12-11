@@ -30,6 +30,7 @@ import {
   type LaunchFieldMeta,
   type SegmentedOption,
 } from './controls'
+import { GRAPHICS_PRESETS, getRecommendedPreset, applyPreset, type GraphicsPreset } from './presets'
 import { LAUNCHER_LANGUAGES, setLanguage, t } from './i18n'
 import {
   applyThemeToDocument,
@@ -251,6 +252,10 @@ function isNvidiaGpu(): boolean {
 
 function isIntelGpu(): boolean {
   return Boolean(hardware?.gpu && /\bintel\b|\barc\b/i.test(hardware.gpu))
+}
+
+function isAmdGpu(): boolean {
+  return Boolean(hardware?.gpu && /\bamd\b|\bradeon\b|\bryzen\b/i.test(hardware.gpu))
 }
 
 function frameGenerationOptions(): SegmentedOption[] {
@@ -1546,19 +1551,36 @@ function renderFieldByKey(key: string): string {
 
 function renderUpscalingCallout(): string {
   const nvidia = isNvidiaGpu()
+  const amd = isAmdGpu()
+  const intel = isIntelGpu()
   const stack = dlssFgStackState()
 
-  if (!nvidia) {
+  if (amd) {
     return `
       <div class="callout" role="note">
         <div class="callout-body">
           <span class="callout-icon">${icons.info}</span>
           <p class="callout-text">
-            <strong>Recommended Setup:</strong> Enable <strong>FSR Quality</strong> and <strong>FSR 2× Frame Generation</strong> for smooth 60+ FPS on AMD and Intel GPUs.
+            <strong>AMD GPU Detected:</strong> Enable <strong>FSR Quality</strong> and <strong>FSR 2× Frame Generation</strong> for smooth 60+ FPS. FSR works on all AMD GPUs (RDNA 1/2/3/4). RDNA 4 (RX 9070 series) supports FSR 4 via the FidelityFX loader — select FSR and the loader auto-picks FSR 4 if available.
           </p>
         </div>
         <div class="callout-actions">
           <button type="button" class="btn sm primary" data-action="apply-best-preset">Apply FSR 2× Setup</button>
+        </div>
+      </div>`
+  }
+
+  if (intel) {
+    return `
+      <div class="callout" role="note">
+        <div class="callout-body">
+          <span class="callout-icon">${icons.info}</span>
+          <p class="callout-text">
+            <strong>Intel GPU Detected:</strong> Enable <strong>XeSS Balanced</strong> and <strong>XeSS 2× Frame Generation</strong> for best results. XeSS Frame Gen runs at 2× on non-Intel GPUs (3×/4× require Intel Arc).
+          </p>
+        </div>
+        <div class="callout-actions">
+          <button type="button" class="btn sm primary" data-action="apply-best-preset">Apply XeSS 2× Setup</button>
         </div>
       </div>`
   }
@@ -1611,6 +1633,114 @@ function renderDlssRuntimeCallouts(): string {
         </div>
       </div>`)
     .join('')
+}
+
+function renderPresetGrid(): string {
+  const nvidia = isNvidiaGpu()
+  const intel = isIntelGpu()
+  const amd = isAmdGpu()
+  const recommended = getRecommendedPreset(hardware?.vramBytes ?? null)
+  const currentUpscaler = settingValue('upscaler')
+  const currentFg = settingValue('frame_generation')
+  const currentGen = settingValue('frame_generator')
+
+  return GRAPHICS_PRESETS.map(preset => {
+    const isRecommended = recommended?.id === preset.id
+    const matchesCurrent =
+      currentUpscaler === preset.settings.upscaler &&
+      currentFg === preset.settings.frame_generation &&
+      currentGen === preset.settings.frame_generator
+
+    const vrAM = hardware?.vramBytes
+      ? `${(hardware.vramBytes / 1024 ** 3).toFixed(1)} GB`
+      : 'Unknown'
+
+    const canRun = hardware?.vramBytes
+      ? hardware.vramBytes / 1024 ** 3 >= preset.vramTargetGb * 0.85
+      : true
+
+    // Compute effective settings for this GPU vendor (what applyPreset would produce)
+    const effectiveUpscaler = (!nvidia && preset.settings.upscaler === 'dlss')
+      ? (intel ? 'xess' : 'fsr')
+      : preset.settings.upscaler
+    const effectiveGen = (!nvidia && preset.settings.frame_generator === 'dlss')
+      ? (intel ? 'xess' : 'fsr')
+      : preset.settings.frame_generator
+    let effectiveFgMode = preset.settings.frame_generation
+    if (!nvidia && effectiveGen === 'fsr' && preset.settings.frame_generation !== 'off') {
+      effectiveFgMode = '2x' // FSR FG only supports 2x
+    } else if (!intel && effectiveGen === 'xess' && preset.settings.frame_generation !== 'off') {
+      effectiveFgMode = '2x' // XeSS FG only 2x on non-Intel
+    }
+
+    const upscalerLabel = effectiveUpscaler === 'dlss' ? 'DLSS' :
+                          effectiveUpscaler === 'fsr' ? 'FSR' :
+                          effectiveUpscaler === 'xess' ? 'XeSS' : 'Off'
+    const fgLabel = effectiveFgMode === 'off' ? 'Off' : `${effectiveFgMode} (${effectiveGen.toUpperCase()})`
+
+    // Check if current matches effective (not raw preset) settings
+    const matchesEffective =
+      currentUpscaler === effectiveUpscaler &&
+      currentFg === effectiveFgMode &&
+      currentGen === effectiveGen
+
+    return `
+      <button type="button" class="preset-card${isRecommended ? ' recommended' : ''}${matchesEffective ? ' active' : ''}${!canRun ? ' warning' : ''}"
+        data-action="apply-preset" data-preset="${preset.id}"${!canRun ? ' title="Your GPU may not have enough VRAM for this preset"' : ''}>
+        <div class="preset-card-header">
+          <span class="preset-name">${esc(preset.label)}</span>
+          ${isRecommended ? `<span class="preset-badge recommended">${icons.spark}<span>Recommended</span></span>` : ''}
+          ${matchesEffective && !isRecommended ? `<span class="preset-badge active">${icons.check}<span>Current</span></span>` : ''}
+        </div>
+        <p class="preset-desc">${esc(preset.description)}</p>
+        <div class="preset-specs">
+          <div class="preset-spec">
+            <span class="spec-label">VRAM</span>
+            <span class="spec-value">${preset.vramTargetGb}+ GB</span>
+          </div>
+          <div class="preset-spec">
+            <span class="spec-label">Upscaler</span>
+            <span class="spec-value">${upscalerLabel} ${preset.settings.upscaler_mode}${effectiveUpscaler !== preset.settings.upscaler ? ` <span class="vendor-note">(${effectiveUpscaler === 'fsr' ? 'FSR' : 'XeSS'} on this GPU)</span>` : ''}</span>
+          </div>
+          <div class="preset-spec">
+            <span class="spec-label">Frame Gen</span>
+            <span class="spec-value">${fgLabel}${effectiveGen !== preset.settings.frame_generator ? ` <span class="vendor-note">(adjusted for ${amd ? 'AMD' : intel ? 'Intel' : 'non-NVIDIA'})</span>` : ''}</span>
+          </div>
+          <div class="preset-spec">
+            <span class="spec-label">Texture</span>
+            <span class="spec-value">${esc(preset.settings.texture_detail)}</span>
+          </div>
+        </div>
+        ${!canRun ? `<p class="preset-warning">${icons.info}<span>Your GPU has ${vrAM} — this preset targets ${preset.vramTargetGb}+ GB</span></p>` : ''}
+      </button>`
+  }).join('')
+}
+
+async function handleApplyPreset(presetId: string): Promise<void> {
+  const preset = GRAPHICS_PRESETS.find(p => p.id === presetId)
+  if (!preset) return
+
+  const nvidia = isNvidiaGpu()
+  const intel = isIntelGpu()
+  const amd = isAmdGpu()
+  const result = applyPreset(preset, values, config.launch, nvidia, intel, amd)
+
+  // Apply to pending writes for immediate UI update
+  for (const [key, value] of Object.entries(result.values)) {
+    pendingSettingWrites[key] = value
+    values[key] = value
+  }
+
+  // Apply launch options
+  for (const [key, value] of Object.entries(result.launch)) {
+    ;(config.launch as unknown as Record<string, unknown>)[key] = value
+  }
+
+  // Save config for launch options
+  await saveConfig(`Preset: ${preset.label}`)
+  // Flush settings
+  await flushSettingWrites(`Graphics Preset: ${preset.label}`)
+  refreshSettingsViewPreservingFocus()
 }
 
 function formatKeyLabel(token: string): string {
@@ -2178,6 +2308,11 @@ function drawSettingsTabContent(): void {
 
   if (settingsTab === 'graphics') {
     host.innerHTML = `
+      <div class="adv-section">
+        <h3 class="adv-section-title">${esc(t('Graphics Presets'))}</h3>
+        <p class="setting-desc" style="margin-bottom: 12px;">${esc(t('Choose a quality preset optimized for your GPU. Presets configure texture detail, upscaling, frame generation, and post-processing automatically.'))}</p>
+        <div class="preset-grid" id="preset-grid">${renderPresetGrid()}</div>
+      </div>
       <div class="flat-rows">${graphicsTabFields.map(renderFieldByKey).join('')}</div>
       <div class="adv-section">
         <h3 class="adv-section-title">${esc(t('Post-Processing & Screen Effects'))}</h3>
@@ -3202,6 +3337,9 @@ function handleLaunchInput(target: HTMLInputElement | HTMLSelectElement, key: ke
 
 function applyBestPreset(): void {
   const nvidia = isNvidiaGpu()
+  const amd = isAmdGpu()
+  const intel = isIntelGpu()
+
   if (nvidia) {
     config.launch.useMfgUnlocker = true
     void saveConfig('MFG-Unlocker: On').catch(() => undefined)
@@ -3216,7 +3354,28 @@ function applyBestPreset(): void {
     values.frame_generator = 'dlss'
     values.reflex = 'on'
     void flushSettingWrites('DLSS Quality + DLSS FG 2× + Reflex')
+  } else if (amd) {
+    pendingSettingWrites.upscaler = 'fsr'
+    pendingSettingWrites.upscaler_mode = 'quality'
+    pendingSettingWrites.frame_generation = '2x'
+    pendingSettingWrites.frame_generator = 'fsr'
+    values.upscaler = 'fsr'
+    values.upscaler_mode = 'quality'
+    values.frame_generation = '2x'
+    values.frame_generator = 'fsr'
+    void flushSettingWrites('FSR Quality + FSR FG 2× (AMD)')
+  } else if (intel) {
+    pendingSettingWrites.upscaler = 'xess'
+    pendingSettingWrites.upscaler_mode = 'balanced'
+    pendingSettingWrites.frame_generation = '2x'
+    pendingSettingWrites.frame_generator = 'xess'
+    values.upscaler = 'xess'
+    values.upscaler_mode = 'balanced'
+    values.frame_generation = '2x'
+    values.frame_generator = 'xess'
+    void flushSettingWrites('XeSS Balanced + XeSS FG 2× (Intel)')
   } else {
+    // Fallback for unknown GPU
     pendingSettingWrites.upscaler = 'fsr'
     pendingSettingWrites.upscaler_mode = 'quality'
     pendingSettingWrites.frame_generation = '2x'
@@ -3597,6 +3756,11 @@ async function runAction(name: string, triggerBtn?: HTMLButtonElement): Promise<
     case 'apply-best-preset':
       applyBestPreset()
       break
+    case 'apply-preset': {
+      const presetId = triggerBtn?.dataset.preset
+      if (presetId) await handleApplyPreset(presetId)
+      break
+    }
     case 'install-dlss-fg': {
       const stack = dlssFgStackState()
       const toInstall = stack.missingIds.length ? stack.missingIds : ['streamline', 'mfg']

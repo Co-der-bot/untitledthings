@@ -124,6 +124,13 @@ pub fn ready() -> bool {
 /// The version the last context made runs, as the runtime names it.
 static RUNNING: Mutex<Option<String>> = Mutex::new(None);
 
+/// Whether the running FSR version is FSR 4 (major version >= 4).
+pub fn is_fsr4() -> bool {
+    let running = RUNNING.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let version = running.or_else(|| if ready() { ffx::versions(ffx::CREATE_UPSCALE).into_iter().next().map(|v| v.1) } else { None });
+    version.as_ref().map(|v| ffx::parse_version(v) >= 4_000_000).unwrap_or(false)
+}
+
 /// The FSR version that answers: the one the last context made runs, else
 /// the newest the runtime offers (the one it picks).
 pub fn version() -> Option<String> {
@@ -261,12 +268,14 @@ pub(crate) fn create(desc: *const u8) -> (Context, u32) {
     }
     CREATED.fetch_add(1, Relaxed);
     let running = ffx::provider(&mut context);
+    let is_fsr4 = running.as_ref().map(|v| ffx::parse_version(v) >= 4_000_000).unwrap_or(false);
     tracing::info!(
         flags = format_args!("{:#x}", title.flags),
         max_render = format_args!("{}x{}", title.max_render[0], title.max_render[1]),
         max_upscale = format_args!("{}x{}", title.max_upscale[0], title.max_upscale[1]),
         headers = version.map_or("none".to_owned(), |v| format!("{}.{}.{}", v >> 22, (v >> 12) & 0x3FF, v & 0xFFF)),
         runs = running.as_deref().unwrap_or("?"),
+        fsr4 = is_fsr4,
         "FSR: the title's upscaler context made"
     );
     *RUNNING.lock().unwrap_or_else(|e| e.into_inner()) = running;
