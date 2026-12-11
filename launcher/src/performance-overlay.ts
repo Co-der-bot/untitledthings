@@ -7,7 +7,6 @@
 import { listen, emit, type UnlistenFn } from '@tauri-apps/api/event'
 import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
-import { isAmdGpu, hardware } from './main'
 
 /* ============================================================================
  * Types
@@ -452,9 +451,9 @@ export class PerformanceOverlay {
     // Draggable
     let isDragging = false
     let dragStart = { x: 0, y: 0 }
-    const header = this.element.querySelector('.overlay-header')
+    const header = this.element.querySelector('.overlay-header') as HTMLElement
     if (header) {
-      header.addEventListener('mousedown', (e) => {
+      header.addEventListener('mousedown', (e: MouseEvent) => {
         if ((e.target as HTMLElement).classList.contains('overlay-btn')) return
         isDragging = true
         dragStart = { x: e.clientX, y: e.clientY }
@@ -462,7 +461,7 @@ export class PerformanceOverlay {
       })
     }
 
-    window.addEventListener('mousemove', (e) => {
+    window.addEventListener('mousemove', (e: MouseEvent) => {
       if (!isDragging || !this.element) return
       const dx = e.clientX - dragStart.x
       const dy = e.clientY - dragStart.y
@@ -514,20 +513,6 @@ export class PerformanceOverlay {
     }
   }
 
-  private cycleMode(): void {
-    const modes: OverlayMode[] = ['compact', 'detailed', 'graph']
-    const currentIndex = modes.indexOf(this.state.mode)
-    this.state.mode = modes[(currentIndex + 1) % modes.length]
-    this.updateOverlayMode()
-  }
-
-  private cyclePosition(): void {
-    const positions: OverlayState['position'][] = ['top-right', 'top-left', 'bottom-right', 'bottom-left']
-    const currentIndex = positions.indexOf(this.state.position)
-    this.state.position = positions[(currentIndex + 1) % positions.length]
-    this.applyPosition()
-  }
-
   private togglePin(): void {
     this.state.pinned = !this.state.pinned
     this.element?.classList.toggle('pinned', this.state.pinned)
@@ -536,7 +521,8 @@ export class PerformanceOverlay {
   private updateOverlayMode(): void {
     if (!this.element) return
     this.element.querySelectorAll('.overlay-mode').forEach(el => {
-      el.classList.toggle('hidden', el.dataset.mode !== this.state.mode)
+      const mode = (el as HTMLElement).dataset.mode
+      el.classList.toggle('hidden', mode !== this.state.mode)
     })
     if (this.state.mode === 'graph') {
       this.drawGraph()
@@ -590,6 +576,29 @@ export class PerformanceOverlay {
   public toggle(): void {
     if (this.state.visible) this.hide()
     else this.show()
+  }
+
+  public cycleMode(): void {
+    const modes: OverlayMode[] = ['compact', 'detailed', 'graph', 'hidden']
+    const currentIndex = modes.indexOf(this.state.mode)
+    const nextIndex = (currentIndex + 1) % modes.length
+    this.updateState({ mode: modes[nextIndex] })
+  }
+
+  public cycleGraphMode(): void {
+    // Toggle between graph mode and previous mode
+    if (this.state.mode === 'graph') {
+      this.updateState({ mode: 'compact' })
+    } else {
+      this.updateState({ mode: 'graph' })
+    }
+  }
+
+  public cyclePosition(): void {
+    const positions = ['top-right', 'top-left', 'bottom-right', 'bottom-left'] as const
+    const currentIndex = positions.indexOf(this.state.position)
+    const nextIndex = (currentIndex + 1) % positions.length
+    this.updateState({ position: positions[nextIndex] })
   }
 
   public updateState(partial: Partial<OverlayState>): void {

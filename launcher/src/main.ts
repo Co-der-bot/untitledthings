@@ -79,8 +79,8 @@ import type {
   UpdateProgress,
   Values,
 } from './types'
-import { PerformanceOverlay, type PerformanceData } from './performance-overlay'
-import { initAMDSettingsPanel, getAMDSettingsPanel, type AMDSettings } from './amd-settings'
+import { PerformanceOverlay, type PerformanceData, type OverlayMode } from './performance-overlay'
+import { initAMDSettingsPanel, getAMDSettingsPanel, type AMDSettings, type RDNAInfo } from './amd-settings'
 import './theme.css'
 import './style.css'
 import './shell.css'
@@ -126,10 +126,10 @@ const MAX_LOG_LINES = 8000
 const app = document.querySelector<HTMLDivElement>('#app')!
 
 /* Application State */
-let boot: Bootstrap
-let config: Config
-let tab: Tab = 'Play'
-let hardware: Hardware | undefined
+export let boot: Bootstrap
+export let config: Config
+export let tab: Tab = 'Play'
+export let hardware: Hardware | undefined
 let values: Values = {}
 let definitions = new Map<string, Definition>()
 let process: ProcessStatus | undefined
@@ -4742,16 +4742,39 @@ async function main(): Promise<void> {
     const mockData: PerformanceData = {
       fps: telemetry.fps ?? 0,
       frameTime: telemetry.frameMs ?? 0,
-      cpuUsage: Math.random() * 40 + 20,
-      gpuUsage: Math.random() * 60 + 20,
-      vramUsage: hardware?.vramBytes ? Math.random() * (hardware.vramBytes * 0.8) : 0,
-      vramTotal: hardware?.vramBytes ?? 0,
-      cpuTemp: Math.random() * 30 + 40,
-      gpuTemp: Math.random() * 30 + 50,
-      cpuPower: Math.random() * 50 + 50,
-      gpuPower: Math.random() * 100 + 100,
+      frameTimeHistory: [],
+      gpu: hardware ? {
+        name: hardware.gpu ?? 'AMD GPU',
+        vendor: isAmdGpu() ? 'AMD' : 'Unknown',
+        vramTotal: hardware.vramBytes ?? 0,
+        vramUsed: hardware.vramBytes ? Math.random() * (hardware.vramBytes * 0.8) : 0,
+        vramFree: hardware.vramBytes ? hardware.vramBytes * 0.2 : 0,
+        gpuUsage: Math.random() * 60 + 20,
+        gpuTemp: Math.random() * 30 + 50,
+        gpuClock: Math.random() * 500 + 2000,
+        memClock: Math.random() * 1000 + 1500,
+        fanSpeed: Math.random() * 40 + 30,
+        powerDraw: Math.random() * 100 + 100,
+        powerLimit: 300,
+        driverVersion: '',
+        isRdna4: false,
+        rdnaGen: 3,
+      } : null,
+      cpu: {
+        usage: Math.random() * 40 + 20,
+        temp: Math.random() * 30 + 40,
+        clock: Math.random() * 1000 + 3000,
+        cores: navigator.hardwareConcurrency ?? 8,
+      },
+      memory: {
+        total: hardware?.vramBytes ?? 0,
+        used: hardware?.vramBytes ? Math.random() * (hardware.vramBytes * 0.8) : 0,
+        free: hardware?.vramBytes ? hardware.vramBytes * 0.2 : 0,
+        usage: 50,
+      },
+      timestamp: Date.now(),
     }
-    performanceOverlay.update(mockData)
+    performanceOverlay.updateData(mockData)
   }, 1000)
 
   // Cleanup on unload

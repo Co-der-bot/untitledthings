@@ -6,13 +6,15 @@
 
 import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
-import { isAmdGpu, hardware } from './main'
+import { hardware } from './main'
 
 /* ============================================================================
  * Types
  * ============================================================================ */
 
 export interface AMDSettings {
+  // Allow dynamic property access for settings updates
+  [key: string]: unknown
   // FSR Settings
   fsrEnabled: boolean
   fsrMode: 'off' | 'quality' | 'balanced' | 'performance' | 'ultra-performance' | 'auto'
@@ -27,6 +29,7 @@ export interface AMDSettings {
   // Anti-Lag
   antiLagEnabled: boolean
   antiLagMode: 'off' | 'anti-lag' | 'anti-lag-plus'
+  antiLagInGame: boolean
 
   // Radeon Super Resolution
   rsrEnabled: boolean
@@ -41,6 +44,9 @@ export interface AMDSettings {
   afmfEnabled: boolean
   afmfMode: 'off' | '2x' | '3x' | '4x'
   afmfQuality: 'quality' | 'balanced' | 'performance'
+  // GPU Capabilities (read-only, from backend)
+  afmf2Supported: boolean
+  antiLagPlusSupported: boolean
 
   // Radeon Chill
   chillEnabled: boolean
@@ -78,6 +84,7 @@ export interface RDNAInfo {
   fsr4Supported: boolean
   afmf2Supported: boolean
   antiLagPlusSupported: boolean
+  samSupported: boolean
 }
 
 const DEFAULT_AMD_SETTINGS: AMDSettings = {
@@ -90,6 +97,7 @@ const DEFAULT_AMD_SETTINGS: AMDSettings = {
   fgGenerator: 'fsr',
   antiLagEnabled: true,
   antiLagMode: 'anti-lag-plus',
+  antiLagInGame: false,
   rsrEnabled: false,
   rsrSharpness: 0.3,
   boostEnabled: false,
@@ -98,6 +106,8 @@ const DEFAULT_AMD_SETTINGS: AMDSettings = {
   afmfEnabled: false,
   afmfMode: '2x',
   afmfQuality: 'balanced',
+  afmf2Supported: false,
+  antiLagPlusSupported: false,
   chillEnabled: false,
   chillMinFps: 30,
   chillMaxFps: 144,
@@ -182,9 +192,10 @@ export class AMDSettingsPanel {
       fsr4Supported: isRdna4,
       afmf2Supported: rdnaGen >= 3,
       antiLagPlusSupported: rdnaGen >= 3,
+      samSupported: rdnaGen >= 2, // SAM requires RDNA 2 or newer
     }
 
-    this.updateSettingsForRDNA(this.rdnaInfo)
+    if (this.rdnaInfo) this.updateSettingsForRDNA(this.rdnaInfo)
   }
 
   private estimateComputeUnits(gpu: string, vramGB: number): number {
@@ -212,17 +223,19 @@ export class AMDSettingsPanel {
   }
 
   private updateSettingsForRDNA(info: RDNAInfo): void {
+    // Sync GPU capabilities to settings
+    this.settings.afmf2Supported = info.afmf2Supported
+    this.settings.antiLagPlusSupported = info.antiLagPlusSupported
+    this.settings.samSupported = info.samSupported
+
     if (info.isRdna4) {
       this.settings.fsrVersion = '4'
       this.settings.fsrMode = 'quality'
       this.settings.antiLagMode = 'anti-lag-plus'
-      this.settings.afmf2Supported = true
-      this.settings.antiLagPlusSupported = true
     } else if (info.rdnaGen >= 3) {
       this.settings.fsrVersion = '3.1'
       this.settings.fsrMode = 'quality'
       this.settings.antiLagMode = 'anti-lag-plus'
-      this.settings.afmf2Supported = true
     } else if (info.rdnaGen === 2) {
       this.settings.fsrVersion = '2.2'
       this.settings.fsrMode = 'balanced'
@@ -754,29 +767,33 @@ export class AMDSettingsPanel {
 
     // Tab switching
     this.element.querySelectorAll('[data-tab]').forEach(btn => {
-      btn.addEventListener('click', () => this.switchTab(btn.dataset.tab!))
+      const el = btn as HTMLElement
+      el.addEventListener('click', () => this.switchTab(el.dataset.tab!))
     })
 
     // Panel actions
     this.element.querySelectorAll('[data-action]').forEach(btn => {
-      btn.addEventListener('click', () => this.handleAction(btn.dataset.action!))
+      const el = btn as HTMLElement
+      el.addEventListener('click', () => this.handleAction(el.dataset.action!))
     })
 
     // Settings inputs
     this.element.querySelectorAll('[data-setting]').forEach(input => {
-      const setting = input.dataset.setting!
-      if (input.type === 'checkbox') {
-        input.addEventListener('change', () => this.updateSetting(setting, input.checked))
-      } else if (input.type === 'range') {
-        input.addEventListener('input', () => this.updateSetting(setting, parseFloat(input.value)))
+      const el = input as HTMLInputElement
+      const setting = el.dataset.setting!
+      if (el.type === 'checkbox') {
+        el.addEventListener('change', () => this.updateSetting(setting, el.checked))
+      } else if (el.type === 'range') {
+        el.addEventListener('input', () => this.updateSetting(setting, parseFloat(el.value)))
       }
     })
 
     // Segmented controls
     this.element.querySelectorAll('.amd-segmented [data-value]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const setting = btn.closest('.amd-segmented')?.dataset.setting
-        const value = btn.dataset.value
+      const el = btn as HTMLElement
+      el.addEventListener('click', () => {
+        const setting = (el.closest('.amd-segmented') as HTMLElement)?.dataset.setting
+        const value = el.dataset.value
         if (setting && value) this.updateSetting(setting, value)
       })
     })
@@ -844,10 +861,12 @@ export class AMDSettingsPanel {
 
   private switchTab(tab: string): void {
     this.element?.querySelectorAll('[data-tab]').forEach(btn => {
-      btn.setAttribute('aria-selected', btn.dataset.tab === tab)
+      const el = btn as HTMLElement
+      el.setAttribute('aria-selected', String(el.dataset.tab === tab))
     })
     this.element?.querySelectorAll('[data-tab-content]').forEach(panel => {
-      panel.classList.toggle('hidden', panel.dataset.tabContent !== tab)
+      const el = panel as HTMLElement
+      el.classList.toggle('hidden', el.dataset.tabContent !== tab)
     })
   }
 
@@ -874,6 +893,12 @@ export class AMDSettingsPanel {
   private updateSetting(key: string, value: unknown): void {
     (this.settings as Record<string, unknown>)[key] = value
     this.updateDependentFields(key)
+  }
+
+  // Type helper for dynamic property access
+  private setSetting<K extends string & keyof AMDSettings>(key: K, value: AMDSettings[K]): void {
+    this.settings[key] = value
+    this.updateDependentFields(key)
     this.debouncedSave()
   }
 
@@ -896,8 +921,9 @@ export class AMDSettingsPanel {
       this.toggleFieldVisibility('boost-resolution-field', this.settings.boostEnabled)
       this.toggleFieldVisibility('boost-minfps-field', this.settings.boostEnabled)
     } else if (key === 'afmfEnabled') {
-      this.toggleFieldVisibility('afmf-mode-field', this.settings.afmfEnabled && this.rdnaInfo?.afmf2Supported)
-      this.toggleFieldVisibility('afmf-quality-field', this.settings.afmfEnabled && this.rdnaInfo?.afmf2Supported)
+      const afmfSupported = this.rdnaInfo?.afmf2Supported ?? false
+      this.toggleFieldVisibility('afmf-mode-field', this.settings.afmfEnabled && afmfSupported)
+      this.toggleFieldVisibility('afmf-quality-field', this.settings.afmfEnabled && afmfSupported)
     } else if (key === 'chillEnabled') {
       this.toggleFieldVisibility('chill-min-field', this.settings.chillEnabled)
       this.toggleFieldVisibility('chill-max-field', this.settings.chillEnabled)
@@ -941,10 +967,12 @@ export class AMDSettingsPanel {
 
     // Update segmented buttons
     this.element?.querySelectorAll('.amd-segmented').forEach(seg => {
-      const setting = seg.dataset.setting
+      const segEl = seg as HTMLElement
+      const setting = segEl.dataset.setting
       const value = this.settings[setting as keyof AMDSettings]
-      seg.querySelectorAll('[data-value]').forEach(btn => {
-        btn.classList.toggle('active', btn.dataset.value === value)
+      segEl.querySelectorAll('[data-value]').forEach(btn => {
+        const btnEl = btn as HTMLElement
+        btnEl.classList.toggle('active', btnEl.dataset.value === value)
       })
     })
   }
