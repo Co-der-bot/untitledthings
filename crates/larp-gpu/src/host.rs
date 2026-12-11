@@ -18,7 +18,8 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{CreateEventW, INFINITE, WaitForSingleObject};
 
 /// Select the best GPU adapter for the host device.
-/// Prefers discrete GPUs (NVIDIA, AMD, Intel Arc) over integrated graphics.
+/// Prioritizes AMD GPUs (RDNA 4 / Radeon RX 9070, RDNA 3, RDNA 2) over NVIDIA and Intel.
+/// AMD is the primary target platform for this application.
 fn select_best_adapter() -> Option<IDXGIAdapter1> {
     // SAFETY: plain DXGI queries; the descriptors are filled by DXGI.
     unsafe {
@@ -70,15 +71,17 @@ fn select_best_adapter() -> Option<IDXGIAdapter1> {
             return None;
         }
 
-        // Score each adapter: prefer discrete GPUs with more VRAM
-        // NVIDIA (0x10de), AMD (0x1002), Intel Arc (0x8086 with high VRAM) get higher scores
+        // Score each adapter: PRIORITIZE AMD GPUs (0x1002) above all else
+        // AMD (RDNA 4 / RX 9070, RDNA 3, RDNA 2) gets highest boost
+        // NVIDIA (0x10de) gets secondary boost
+        // Intel Arc (0x8086 with >1GB VRAM) gets minimal boost
         let mut best: Option<(IDXGIAdapter1, u64, u32)> = None; // (adapter, score, vendor)
         for (adapter, desc) in hardware {
             let mut score: u64 = desc.DedicatedVideoMemory as u64;
-            // Boost score for known discrete GPU vendors
+            // Boost score for known discrete GPU vendors - AMD FIRST
             match desc.VendorId {
-                0x10de => score += 1u64 << 50, // NVIDIA
-                0x1002 => score += 1u64 << 49, // AMD
+                0x1002 => score += 1u64 << 50, // AMD - PRIMARY TARGET (RDNA 4, RDNA 3, RDNA 2)
+                0x10de => score += 1u64 << 49, // NVIDIA - secondary
                 0x8086 if desc.DedicatedVideoMemory > (1usize << 30) => score += 1u64 << 48, // Intel Arc (has significant VRAM)
                 _ => {}
             }
@@ -89,12 +92,12 @@ fn select_best_adapter() -> Option<IDXGIAdapter1> {
 
         let (adapter, score, vendor) = best.unwrap();
         let vendor_name = match vendor {
+            0x1002 => "AMD (PRIORITY)",
             0x10de => "NVIDIA",
-            0x1002 => "AMD",
             0x8086 => "Intel",
             _ => "Unknown",
         };
-        tracing::info!(vendor = vendor_name, vram_gb = (adapter.GetDesc1().ok().map(|d| d.DedicatedVideoMemory as f64 / (1u64 << 30) as f64).unwrap_or(0.0)), score, "DXGI: selected adapter");
+        tracing::info!(vendor = vendor_name, vram_gb = (adapter.GetDesc1().ok().map(|d| d.DedicatedVideoMemory as f64 / (1u64 << 30) as f64).unwrap_or(0.0)), score, "DXGI: selected adapter (AMD prioritized)");
         Some(adapter)
     }
 }
@@ -1734,6 +1737,21 @@ fn create() -> windows::core::Result<Host> {
     // And NVIDIA's driver applies this program's profile to the process,
     // which has the shader heap setting from here on.
     crate::nvprofile::apply();
+
+    // Diagnostic: Check Agility SDK path and DLL before device creation
+    let agility_path = std::path::Path::new(".\\D3D12\\D3D12Core.dll");
+    if !agility_path.exists() {
+        tracing::error!(
+            agility_path = %agility_path.display(),
+            current_dir = %std::env::current_dir().unwrap_or_default().display(),
+            "Agility SDK: D3D12Core.dll NOT FOUND at expected path. The D3D12 loader will fail to initialize. \
+             The executable exports D3D12SDKVersion=620 and D3D12SDKPath=.\\D3D12\\. \
+             Ensure the Agility SDK runtime (Microsoft.Direct3D.D3D12 1.620.2) is installed next to vodka.exe."
+        );
+    } else {
+        tracing::info!(agility_path = %agility_path.display(), "Agility SDK: D3D12Core.dll found at expected path");
+    }
+
     // SAFETY: plain D3D12 object creation with valid descriptions.
     unsafe {
         // The debug layer under its switch, in every build: a fault that
@@ -1784,11 +1802,66 @@ fn create() -> windows::core::Result<Host> {
                 a.cast::<IDXGIAdapter>().unwrap().cast::<windows::core::IUnknown>().unwrap()
             });
             let adapter_param: Option<&windows::core::IUnknown> = adapter_owned.as_ref();
-            D3D12CreateDevice(
+
+            // Log the adapter being used - AMD IS PRIORITY
+            if let Some(ref a) = adapter {
+                if let Ok(desc) = a.GetDesc1() {
+                    let (vendor_name, is_amd) = match desc.VendorId {
+                        0x1002 => ("AMD (PRIORITY TARGET)", true),  // RDNA 4 / RX 9070, RDNA 3, RDNA 2
+                        0x10de => ("NVIDIA (fallback)", false),
+                        0x8086 => ("Intel (fallback)", false),
+                        _ => ("Unknown", false),
+                    };
+                    tracing::info!(
+                        vendor = vendor_name,
+                        vram_gb = desc.DedicatedVideoMemory as f64 / (1u64 << 30) as f64,
+                        description = %String::from_utf16_lossy(&desc.Description).trim_end_matches('\0'),
+                        amd_priority = is_amd,
+                        "Creating D3D12 device on adapter (AMD prioritized)"
+                    );
+                }
+            } else {
+                tracing::warn!("No discrete GPU adapter selected, using default (may be integrated graphics). AMD GPU strongly recommended.");
+            }
+
+            let hr = D3D12CreateDevice(
                 adapter_param,
                 D3D_FEATURE_LEVEL_12_0,
                 &mut device,
-            )?;
+            );
+
+            // Log the HRESULT regardless of success/failure
+            tracing::info!(
+                hr = format_args!("{:#010x}", hr.0),
+                success = hr.is_ok(),
+                "D3D12CreateDevice result"
+            );
+
+            if hr.is_err() {
+                let adapter_vendor = adapter.as_ref().and_then(|a| a.GetDesc1().ok()).map(|d| d.VendorId);
+                let is_amd = adapter_vendor == Some(0x1002);
+                tracing::error!(
+                    hr = format_args!("{:#010x}", hr.0),
+                    error = %hr,
+                    adapter_used = adapter.is_some(),
+                    adapter_vendor = adapter_vendor.map(|v| match v {
+                        0x1002 => "AMD (priority)",
+                        0x10de => "NVIDIA",
+                        0x8086 => "Intel",
+                        _ => "Unknown",
+                    }).unwrap_or("None"),
+                    "D3D12CreateDevice FAILED. AMD GPUs (RDNA 4/RX 9070, RDNA 3, RDNA 2) are the primary target.
+                     Common causes:
+                     1. Agility SDK (D3D12Core.dll) missing or corrupt at .\\D3D12\\
+                     2. GPU does not support D3D_FEATURE_LEVEL_12_0
+                     3. Driver issue - UPDATE AMD DRIVER (Adrenalin) - CRITICAL for RDNA 4
+                     4. Overlay/interposer interference (RivaTuner, MSI Afterburner, Streamline) - DISABLE
+                     5. Wrong GPU selected (integrated instead of discrete AMD GPU)
+                     6. For AMD: Ensure AMD Adrenalin driver is latest, disable 'Radeon Anti-Lag' if issues persist"
+                );
+            }
+
+            hr?;
         }
         let device = device.ok_or_else(windows::core::Error::empty)?;
         // Before any swap chain is made (skip Streamline if Intel XeSS FG is requested).

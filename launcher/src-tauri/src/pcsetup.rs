@@ -482,21 +482,33 @@ fn check_gpu_preference(facts: &Facts, exe: &Path) -> Option<Check> {
             "gpupref",
             title,
             Status::Warn,
-            "This PC has more than one GPU. Windows may run the game on the integrated one (very slow, or 0xC0000409 crashes).",
+            "This PC has more than one GPU. Windows may run the game on the integrated one (very slow, or 0xC0000409 crashes). AMD GPUs (RDNA 4/RX 9070, RDNA 3, RDNA 2) are the primary target - ensure discrete AMD GPU is selected.",
         )
-        .fix("Use High performance GPU", false, false)
+        .fix("Use High performance GPU (AMD discrete)", false, false)
     })
 }
 
 fn check_hags(facts: &Facts) -> Option<Check> {
-    if facts.vendor != 0x10de {
+    // Apply to both AMD (0x1002) and NVIDIA (0x10de) - HAGS benefits both
+    if !matches!(facts.vendor, 0x1002 | 0x10de) {
         return None;
     }
     let title = "Hardware-accelerated GPU scheduling";
     let mode = reg_value(GRAPHICS_KEY, "HwSchMode").and_then(|d| dword(&d));
+    let is_amd = facts.vendor == 0x1002;
     Some(match mode {
-        Some(2) => Check::new("hags", title, Status::Ok, "On (needed for DLSS Frame Generation)."),
-        _ => Check::new("hags", title, Status::Warn, "Off: DLSS Frame Generation cannot run without it.").fix("Turn on", true, true),
+        Some(2) => Check::new(
+            "hags",
+            title,
+            Status::Ok,
+            if is_amd { "On (beneficial for AMD Frame Generation / FSR)." } else { "On (needed for DLSS Frame Generation)." }
+        ),
+        _ => Check::new(
+            "hags",
+            title,
+            Status::Warn,
+            if is_amd { "Off: AMD Frame Generation / FSR performance may suffer without it." } else { "Off: DLSS Frame Generation cannot run without it." }
+        ).fix("Turn on", true, true),
     })
 }
 
@@ -735,14 +747,56 @@ pub fn run_checks(config: &Config, root: &Path, console: &str, texture: &str) ->
     checks.extend(check_gpu_preference(&facts, exe));
     checks.push(check_game_files(&config.paths.game_dir));
     checks.push(check_shader_replace(config, root));
+    checks.push(check_d3d12_agility(root));
     checks.push(check_controllers(&procs));
     checks.extend(check_overlays(&procs));
     checks.push(check_memory(&facts, &config.paths.cache_dir));
     checks
 }
 
+/// Checks that the D3D12 Agility SDK runtime is present and correct.
+/// The Agility SDK (Microsoft.Direct3D.D3D12 1.620.2) provides D3D12Core.dll
+/// which is required for ID3D12Device15 and byte-offset buffer views.
+fn check_d3d12_agility(root: &Path) -> Check {
+    let title = "Direct3D 12 Agility SDK";
+    let d3d12_dir = root.join("D3D12");
+    let core_dll = d3d12_dir.join("D3D12Core.dll");
+    let expected_sha256 = "70A6D47D335B4A15180544C01A35B84474522A369DC582D85FE057313A3AEAA0";
+
+    if !core_dll.is_file() {
+        return Check::new(
+            "d3d12_agility",
+            title,
+            Status::Bad,
+            "D3D12Core.dll not found. The game cannot start without the Agility SDK runtime."
+        ).fix("Install Agility SDK", false, false);
+    }
+
+    // Verify SHA-256
+    use sha2::{Digest, Sha256};
+    let actual = std::fs::read(&core_dll)
+        .ok()
+        .and_then(|bytes| {
+            let mut hasher = Sha256::new();
+            hasher.update(&bytes);
+            Some(format!("{:x}", hasher.finalize()))
+        });
+
+    if actual.as_deref() != Some(expected_sha256) {
+        return Check::new(
+            "d3d12_agility",
+            title,
+            Status::Warn,
+            format!("D3D12Core.dll has unexpected hash (expected {}, got {}). Re-install the runtime.",
+                expected_sha256, actual.unwrap_or_else(|| "unreadable".to_string()))
+        ).fix("Re-install Agility SDK", false, false);
+    }
+
+    Check::new("d3d12_agility", title, Status::Ok, "D3D12Core.dll verified (1.620.2).")
+}
+
 /// Applies the system fix of check `id` (the preset is the frontend's).
-pub fn apply(id: &str, config: &Config, root: &Path) -> Result<String> {
+pub fn apply(id: &str, config: &Config, root: &Path, app_handle: Option<&tauri::AppHandle>) -> Result<String> {
     let exe = &config.paths.larp_exe;
     match id {
         "pagefile" => {
@@ -772,7 +826,7 @@ pub fn apply(id: &str, config: &Config, root: &Path) -> Result<String> {
             if !status.success() {
                 bail!("Windows refused the GPU preference.");
             }
-            Ok("vodka.exe now runs on the High performance GPU.".into())
+            Ok("vodka.exe now runs on the High performance GPU (AMD discrete GPU prioritized).".into())
         }
         "shaders" => {
             let dir = resolve_shader_replace_dir(config, root)
@@ -791,6 +845,12 @@ pub fn apply(id: &str, config: &Config, root: &Path) -> Result<String> {
                     "Removed {removed} foreign file(s) from shader-replace. Run Prepare Shaders once if needed."
                 ))
             }
+        }
+        "d3d12_agility" => {
+            // Use the existing runtime installer to install the Agility SDK
+            let app = app_handle.context("AppHandle required for runtime installation")?;
+            crate::runtimes::install(app, root, Some("agility"))?;
+            Ok("Direct3D 12 Agility SDK installed. Restart the launcher to verify.".into())
         }
         other => bail!("Nothing to apply for {other}"),
     }
@@ -1016,7 +1076,7 @@ mod tests {
         assert_eq!(dirty.fix, Some("Remove foreign shaders"));
         assert!(dirty.detail.contains("Victory"), "{}", dirty.detail);
 
-        let msg = apply("shaders", &cfg, temp.path()).unwrap();
+        let msg = apply("shaders", &cfg, temp.path(), None).unwrap();
         assert!(msg.contains("Removed 2"), "{msg}");
         assert!(dir.join(shipped).is_file(), "VODKA's shipped file must remain");
         assert!(!dir.join(".shader-pack-version").exists());

@@ -262,9 +262,9 @@ async fn pc_checks(state: State<'_, Launcher>, config: Config, console: String, 
 }
 
 #[tauri::command]
-async fn pc_fix(state: State<'_, Launcher>, config: Config, id: String) -> Reply<String> {
+async fn pc_fix(app: AppHandle, state: State<'_, Launcher>, config: Config, id: String) -> Reply<String> {
     let root = runtime_root(&state, &config);
-    let result = async_runtime::spawn_blocking(move || pcsetup::apply(&id, &config, &root))
+    let result = async_runtime::spawn_blocking(move || pcsetup::apply(&id, &config, &root, Some(&app)))
         .await
         .map_err(|error| error.to_string())?;
     reply(result)
